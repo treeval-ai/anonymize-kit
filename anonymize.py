@@ -36,11 +36,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
@@ -186,8 +187,8 @@ def private(*parts):
 
 
 def kept_in(folder):
-    """What a folder holds, without the file a Mac leaves in any folder it shows."""
-    return [n for n in os.listdir(folder) if n != ".DS_Store"] if os.path.isdir(folder) else []
+    """What a folder holds, without the files a Mac or Windows leaves in any folder it shows."""
+    return [n for n in os.listdir(folder) if n not in LEFT_BY_SYSTEM] if os.path.isdir(folder) else []
 
 
 def make_private():
@@ -200,18 +201,31 @@ def make_private():
 
 
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+WINDOWS = os.name == "nt"
+LEFT_BY_SYSTEM = {".DS_Store", "desktop.ini", "Thumbs.db"}
+
+
+def is_link(path):
+    """A link to another file or folder, or on Windows a junction: a folder that stands in for another."""
+    if os.path.islink(path):
+        return True
+    with contextlib.suppress(OSError):
+        return WINDOWS and os.lstat(path).st_reparse_tag == 0xA0000003  # a mount point, as Windows calls a junction
+    return False
 
 
 def new_file(path, binary=False):
     """Open a file this script writes, never through a link someone left in its place: every write goes here."""
+    if is_link(path):  # Windows has no NOFOLLOW
+        stop(f"{path} is a link, not a file this script made. Move it away first")
     try:
         with contextlib.suppress(FileNotFoundError):
-            if not os.path.islink(path) and os.stat(path).st_nlink > 1:
+            if os.stat(path).st_nlink > 1:
                 os.remove(path)  # a hard link to another file (the export): only this name goes, never its bytes
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | NOFOLLOW, 0o600)
     except OSError as e:
         stop(f"cannot write {path} ({e.strerror}). Move it away first")
-    return os.fdopen(fd, "wb") if binary else os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace")
+    return os.fdopen(fd, "wb") if binary else os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace", newline="\n")
 
 
 def write_plain(path, text):
@@ -222,32 +236,46 @@ def write_plain(path, text):
 
 def refuse_links():
     """Stop on a link where this script keeps its folders or marks: writing through one could overwrite the export."""
-    inside = [os.path.join(d, n) for d in (PRIVATE, CLEANED) if os.path.isdir(d) and not os.path.islink(d)
+    inside = [os.path.join(d, n) for d in (PRIVATE, CLEANED) if os.path.isdir(d) and not is_link(d)
               for n in os.listdir(d)]  # its folders (toread, tocheck, checked) and files alike
     for p in (PRIVATE, CLEANED, *(os.path.join(d, n) for d in (PRIVATE, CLEANED) for n in (".made-by-anonymize", ".lock")),
               *inside):
-        if os.path.islink(p):
+        if is_link(p):
             stop(f"{p} is a link, not a file or folder this script made. Move it away first")
         if p in (PRIVATE, CLEANED) and os.path.exists(p) and not os.path.isdir(p):
             stop(f"there is a file called {p} here, where this script keeps a folder of that name. Move it away first")
+
+
+def change(path, do, *names):
+    """Delete or replace a file. Windows refuses while another program has it open: a virus scanner for a moment, so
+    this tries again for two seconds, or Excel for longer."""
+    for wait in (0.2, 0.6, 1.2, None):
+        try:
+            return do(*names)
+        except FileNotFoundError:
+            raise  # already gone: the caller knows what that means
+        except OSError as e:
+            if wait is None or not isinstance(e, PermissionError):
+                stop(f"cannot delete or replace {path} ({e.strerror}). Close any program that has it open, then run this again")
+            time.sleep(wait)
 
 
 def save(name, data):
     path = private(name)
     with new_file(path + ".tmp") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(path + ".tmp", path)
+    change(path, os.replace, path + ".tmp", path)
 
 
 def make_folder(path):
     """A folder only the person can open, also when it was there already."""
-    os.makedirs(path, exist_ok=True)
+    os.makedirs(path, mode=0o700, exist_ok=True)  # on Windows this is what closes it to others, when it is new
     os.chmod(path, 0o700)
 
 
 def file_mark(path):
     """What tells the file that `look` read from another put in its place, or None for a link or no file."""
-    if os.path.islink(path) or not os.path.isfile(path):
+    if is_link(path) or not os.path.isfile(path):
         return None
     at = os.stat(path)
     return [at.st_ino, at.st_size, at.st_mtime_ns]
@@ -255,13 +283,13 @@ def file_mark(path):
 
 def remove(path):
     """Delete a file this script made."""
-    os.remove(path)
+    change(path, os.remove, path)
 
 
 def give_final_name(part, target):
     """Only a copy that passed every check gets the name the person will share."""
     own(target)
-    os.replace(part, target)
+    change(target, os.replace, part, target)
 
 
 def made_before():
@@ -272,7 +300,7 @@ def made_before():
 
 def load(name, default=None):
     try:
-        with open(private(name), encoding="utf-8") as f:
+        with open(private(name), encoding="utf-8-sig") as f:  # some Windows editors start a file with a mark
             return json.load(f)
     except FileNotFoundError:
         return default
@@ -286,7 +314,7 @@ def base_ext(path):
 
 
 def opened(path, mode="r"):
-    newline = "" if base_ext(path) in (".csv", ".tsv") else None
+    newline = "" if base_ext(path) in (".csv", ".tsv") else None if mode == "r" else "\n"
     encoding = "utf-8-sig" if mode == "r" else "utf-8"
     errors = "strict" if mode == "r" else "backslashreplace"  # a lone surrogate is written as its JSON escape
     if path.endswith(".gz"):
@@ -324,7 +352,7 @@ def owner_only():
         for at, dirs, names in os.walk(folder):
             for name in dirs + names:
                 path = os.path.join(at, name)
-                if not os.path.islink(path) and os.stat(path).st_mode & 0o077:
+                if not is_link(path) and os.stat(path).st_mode & 0o077:
                     os.chmod(path, 0o700 if name in dirs else 0o600)
 
 
@@ -347,6 +375,24 @@ def hold_the_folder():
     HELD.append(f)
 
 
+NO_EXE = " as a `claude.exe` on the PATH, the only form used on Windows. Installing Claude Code with its own Windows " \
+    "installer gives one" if WINDOWS else ""
+
+
+def claude_command():
+    """How to start Claude Code. On Windows only claude.exe, by its full path: by its name alone Windows could start one
+    that lies in the current folder, and the claude.cmd of an npm install goes through the command prompt, which can
+    change what it is given. The npm install has its claude.exe beside it."""
+    if not WINDOWS:
+        return "claude"
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        for path in (("claude.exe",), ("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")):
+            if os.path.isabs(folder) and os.path.isfile(os.path.join(folder, *path)):
+                return os.path.join(folder, *path)
+    raise FileNotFoundError("claude.exe")
+
+
 _ACCOUNT = []
 _ACCOUNT_LOCK = threading.Lock()
 
@@ -359,7 +405,7 @@ def account_email():
             env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
             try:
                 with tempfile.TemporaryDirectory() as empty:
-                    p = subprocess.run(["claude", "auth", "status", "--json"], capture_output=True, text=True,
+                    p = subprocess.run([claude_command(), "auth", "status", "--json"], capture_output=True, text=True,
                                        encoding="utf-8", errors="replace", timeout=10, stdin=subprocess.DEVNULL,
                                        cwd=empty, env=env)
                 data = json.loads(p.stdout) if p.returncode == 0 else {}
@@ -374,7 +420,7 @@ def ask_claude(text, model, prompt=READ_PROMPT, my_settings=False):
     Code settings and hooks unless they chose to use them (--use-my-claude-settings). An error never holds what the
     reader answered: the text it read could have told it what to say."""
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
-    cmd = ["claude", "-p", "--model", model, "--system-prompt", prompt, "--tools", "", "--strict-mcp-config",
+    cmd = [claude_command(), "-p", "--model", model, "--system-prompt", prompt, "--tools", "", "--strict-mcp-config",
            "--setting-sources", "user" if my_settings else "", "--no-session-persistence", "--output-format", "json"]
     data = "<data>\n" + re.sub(r"(?i)<\s*/\s*data\s*>", "[/data]", noted_real(text)) + "\n</data>"
     last = ""
@@ -395,8 +441,9 @@ def ask_claude(text, model, prompt=READ_PROMPT, my_settings=False):
             raise
         except subprocess.TimeoutExpired:
             last = "claude took longer than four minutes"
-        except (ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as e:
-            last = str(e)[:200] if type(e) is ValueError else type(e).__name__
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as e:
+            why = f" ({e.strerror})" if isinstance(e, OSError) and e.strerror else ""  # the system's words: "blocked by policy"
+            last = str(e)[:200] if type(e) is ValueError else type(e).__name__ + why
     raise RuntimeError(last)
 
 
@@ -405,13 +452,13 @@ def ask_claude(text, model, prompt=READ_PROMPT, my_settings=False):
 
 # ---------------------------------------------------------------- reading and writing files
 
-KIT = {"anonymize.py", "test_anonymize.py", "ANONYMIZE.md", "README.md", "SECURITY.md", "LICENSE", ".gitignore"}
-LEFT_BY_TOOLS = {".DS_Store", ".claude", "__pycache__", "anonymized-traces.zip"}  # a Mac, Claude Code, Python, an earlier run: not named as unread
+KIT = {"anonymize.py", "test_anonymize.py", "ANONYMIZE.md", "README.md", "SECURITY.md", "LICENSE", ".gitignore", ".gitattributes"}
+LEFT_BY_TOOLS = LEFT_BY_SYSTEM | {".claude", "__pycache__", "anonymized-traces.zip"}  # Claude Code, Python, an earlier run: not named as unread
 
 
 def find_files(target):
-    """The files to read, and everything else (named, so nothing is skipped silently), except what a Mac, Claude Code,
-    Python or an earlier run leaves in a folder: LEFT_BY_TOOLS, which is neither read nor named."""
+    """The files to read, and everything else (named, so nothing is skipped silently), except what a Mac, Windows,
+    Claude Code, Python or an earlier run leaves in a folder: LEFT_BY_TOOLS, which is neither read nor named."""
     ours = {os.path.realpath(d) for d in (PRIVATE, CLEANED)}
     found, skipped = ([target], []) if os.path.isfile(target) else ([], [])
     if not found:
@@ -420,11 +467,11 @@ def find_files(target):
         for folder, dirs, names in os.walk(target, onerror=unreadable):
             keep = sorted(d for d in dirs if os.path.realpath(os.path.join(folder, d)) not in ours
                           and not d.startswith(".") and d != "__pycache__"  # ".claude", ".git": a tool's own settings, never the export
-                          and not os.path.islink(os.path.join(folder, d)))  # a link leads outside the export
+                          and not is_link(os.path.join(folder, d)))  # a link leads outside the export
             skipped += [os.path.join(folder, d) + os.sep for d in dirs if d not in keep]
             dirs[:] = keep
-            skipped += [os.path.join(folder, n) for n in sorted(names) if os.path.islink(os.path.join(folder, n))]
-            found += [os.path.join(folder, n) for n in sorted(names) if not os.path.islink(os.path.join(folder, n))]
+            skipped += [os.path.join(folder, n) for n in sorted(names) if is_link(os.path.join(folder, n))]
+            found += [os.path.join(folder, n) for n in sorted(names) if not is_link(os.path.join(folder, n))]
     here = os.path.dirname(os.path.realpath(__file__))  # the kit's own files, when it sits in the folder of the export
     found, skipped = ([f for f in fs if os.path.dirname(os.path.realpath(f)) != here or os.path.basename(f) not in KIT]
                       for fs in (found, [d for d in skipped if os.path.realpath(d) not in ours]))
@@ -1403,7 +1450,31 @@ LABELLED = re.compile(r"(?i)(?<![a-z0-9])(?:" + LABELS + r")[\"']?\s*(?:(?:[:=]|
                       r"\bset\s+to\b)\s*[\"']?[^\s\"']|\s[^\s\"']*\d)")  # "pw hunter22": a value with a digit, no sign
 # The word right after such a label: "my api key is maple", "secret: maple", "Authorization: Bearer maple", "pw maple".
 LABEL_WORD = re.compile(r"(?i)(?<![a-z0-9])(?:" + LABELS + r"|authorization|cookie)(?![a-z])[\"']?\s*(?:[:=]|\bis\b|\bwas\b|"
-                        r"\bset\s+to\b)?\s*[\"']?(?:(?:bearer|basic|token)\s+)?([a-z]+)(?![a-z0-9])")
+                        r"\bset\s+to\b)?\s*[\"']?(?=(?:(?:bearer|basic|token)\s+)?([a-z]+)(?![a-z0-9]))")
+# More ways to say so, always with a sign or verb: "my secret key is maple", "accessToken: `maple`", "the password was
+# set to maple". Both only look at the word and take nothing: it can be the next label ("Credentials: api_key: maple").
+LABEL_SAYS = re.compile(
+    r"(?i)(?<![a-z0-9])(?:(?:secret|signing|encryption|license|client|auth|service|account|admin|master|private|access|api|"
+    r"webhook)[_ -]?keys?|(?:secret|access|auth|refresh|bearer|session|reset|api)[_ -]?tokens?|client[_ -]?secret|"
+    r"(?:pin|pass|recovery|backup|access|security|verification|confirmation|reset|login|auth|mfa|sms)[_ -]?codes?|credentials?|" + LABELS + r")(?![a-z])"
+    r"[\"'“‘`*]{0,3} ?(?:[:=]|\b(?:is|are|was|were|has been)\b(?: now\b)?(?: (?:set|changed|reset) to\b)? ?:?|\bset to\b)"
+    r"(?: ?[\"'“‘`*]{1,3}){0,2} ?(?=([a-z]+)(?![a-z0-9_-]))")
+LABEL_PARTS = re.compile(r"(?i)pass|pw|pin|cvv|cvc|otp|secret|key|token|code|credential|authorization|cookie")  # one in each
+# What a sentence says about a code or key, besides NOT_SECRET: "the access code is valid"
+SAID_OF_KEYS = set("valid not revoked ready still live working available optional public private shared saved empty used needed pending "
+                   "unavailable confirmed unsupported unauthorized locked blocked rotated compromised deleted lost "
+                   "new default primary global production safe here currently in on the".split())
+
+
+def called_secret(text):
+    """The words a text calls a password or key, in lower case. Runs of spaces are read as one, however long."""
+    if not LABEL_PARTS.search(text):
+        return set()
+    text = re.sub(r"\s+", " ", text)
+    return {m.group(1).lower() for m in LABEL_WORD.finditer(text)} | (
+        {m.group(1).lower() for m in LABEL_SAYS.finditer(text)} - set(NOT_SECRET) - SAID_OF_KEYS - JSON_TYPES)
+
+
 SECRET_WORDS = {"jwt", "jwe", "bearer", "password", "passwords", "passwd", "passphrase", "passcode", "passcodes", "pwd", "pw", "secret", "secrets", "cookie",
                 "cookies", "authorization", "credential", "credentials", "apikey", "apikeys", "otp", "otps", "pin", "pins", "cvv", "cvc"}
 KEY_OWNERS = {"auth", "signing", "signature", "encryption", "decryption", "webhook", "master", "subscription", "license",
@@ -2724,7 +2795,7 @@ def collect(record, g, rules, stand, path=""):
     def scan(text):
         for _, _, kind, value in found_in(text):
             g.add(value, kind, rules, stand, confirmed=True)
-        g.said.update(m.group(1).lower() for m in LABEL_WORD.finditer(text))
+        g.said |= called_secret(text)
 
     def visit(x, path, loose=False):
         if isinstance(x, dict):
@@ -3245,7 +3316,7 @@ def learn(rules, stand):
 # ---------------------------------------------------------------- commands
 
 def cmd_look(args):
-    if os.path.islink(args.export.rstrip(os.sep)):
+    if is_link(args.export.rstrip(os.sep + (os.path.altsep or ""))):
         stop(f"{args.export} is a link to {os.path.realpath(args.export)}. If that is the export, run look on it directly")
     files, other = find_files(args.export)
     if other:
@@ -3472,9 +3543,10 @@ def ask_all(todo, args, prompt, folder, command, what):
                     say(f"  {done} of {len(todo)}", flush=True)
             except FileNotFoundError:
                 pool.shutdown(cancel_futures=True)
-                stop(f"the `claude` command was not found. Ask the person first whether you may read the text here yourself instead "
+                stop(f"the `claude` command was not found{NO_EXE}. Ask the person first whether you may read the text here yourself instead "
                      f"(ANONYMIZE.md, step 3). Only after a yes, run `{command} --by-hand`")
-            except Exception as e:  # noqa: BLE001 - reported below, and `clean` refuses until it is fixed
+            except (Exception, SystemExit) as e:  # noqa: BLE001 - reported below, and `clean` refuses until it is fixed.
+                # SystemExit: an answer that could not be saved. The others, already paid for, still are
                 failed.append(f"{jobs[job]}: {e}")
     if done or failed:
         say(f"Read {many(done, 'piece')}." + (f" Claude reports a cost of about ${spent:.2f} at list price (included in most plans)." if done else ""))
@@ -3482,7 +3554,7 @@ def ask_all(todo, args, prompt, folder, command, what):
         for why in failed[:5]:
             say(why)
         stop(f"Not read: {many(len(failed), 'piece')}. Run `{command}` again; it picks up where it stopped. If it keeps "
-             f"failing, run `claude -p --setting-sources '' hello` to see why. Not signed in there, though `claude` "
+             f"failing, run `claude -p --setting-sources= hello` to see why. Not signed in there, though `claude` "
              f"itself works? Then the sign-in is in the person's own Claude Code settings: ask them before running "
              f"`{command} --use-my-claude-settings`, since any hooks in those settings then see the text too. "
              f"Otherwise update `claude`, or ask the person whether you may read the text here yourself instead (ANONYMIZE.md, "
@@ -3566,8 +3638,12 @@ def cmd_clean(args):
         make_copy(args)
     except BaseException:
         for old in WROTE:  # only what this run wrote, never a file someone put there
-            with contextlib.suppress(FileNotFoundError):
+            try:
                 remove(os.path.join(CLEANED, old))
+            except FileNotFoundError:
+                pass
+            except SystemExit as e:  # name it, go on with the others, and end with what stopped the run
+                say(str(e))
         raise
 
 
@@ -4562,7 +4638,8 @@ def conversation_view(pairs, rules, quiet=()):
     for r, out in pairs:
         hidden_pairs = pair_secrets(r)
         for p, before, after in side_by_side(r, out):
-            row = [p, before, after, field_kind(rules, p, before) == "Secret" or str(before).strip() in hidden_pairs]
+            row = [p, before, after, field_kind(rules, p, before) == "Secret" or (  # a word the copy kept is no secret here
+                before != after and str(before).strip() in hidden_pairs)]
             if isinstance(before, str) and streamed(rules, p, before):  # an answer in pieces is shown whole, in one place
                 first = streams.setdefault(stream_of(p), row)
                 if first is not row:
@@ -4817,6 +4894,8 @@ def main():
     for stream in (sys.stdout, sys.stderr):  # a console that cannot show a name must not stop the run
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+            if WINDOWS and not stream.isatty():  # the assistant reads UTF-8, not the old Windows encoding
+                stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=f"anonymize.py {VERSION}")
     sub = p.add_subparsers(dest="command", required=True)
