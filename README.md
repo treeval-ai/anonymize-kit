@@ -8,7 +8,7 @@ It is one Python file that uses only the standard library, plus a guide that you
 
 **Reads** the export you point it at (JSON, JSONL, CSV or TSV, also as `.gz`). It never changes it, refuses one given as a link, and stops if a file is no longer the one it first looked at.
 
-**Writes** only two folders, in the folder you run it from, readable by you alone:
+**Writes** only two folders, in the folder you run it from, readable by you alone. On Windows administrators can read them too, and the kit can only close folders it makes itself, with Python 3.12.4 or newer. Any other folder there stays as open as the one around it.
 
 | Folder | What is in it |
 |---|---|
@@ -17,7 +17,7 @@ It is one Python file that uses only the standard library, plus a guide that you
 
 **Deletes** only what it wrote there itself: an older copy and report when `clean` starts, older prepared text, an answer that must be asked for again, and an unfinished copy when a check stops the run. It refuses a `private` or `cleaned` folder that already holds someone else's files.
 
-**Starts** only Claude Code, in an empty temporary folder, with these two commands:
+**Starts** only Claude Code, in an empty temporary folder, with these two commands (on Windows by the full path of `claude.exe`):
 
 ```
 claude -p --model <model> --system-prompt <prompt> --tools "" --strict-mcp-config \
@@ -44,15 +44,16 @@ All three run on your own Claude account, under your own agreement with Anthropi
 
 - In `anonymize.py`, the section marked **THE BOUNDARY** opens and deletes every file, starts every `claude` command and prints every line about your export (the argument parser prints its own help and usage errors). You can read it in a few minutes. The rest of the file lists folders, asks whether a file is there, its size and whether it is a link, and reads and writes through what that section opened. A test fails if it opens, deletes, starts or prints anything itself.
 - The two prompts Claude gets are at the top of the file.
-- Each release lists the SHA-256 of its files. Compare them with `shasum -a 256 anonymize.py ANONYMIZE.md`, and check the version with `python3 anonymize.py --version`.
+- Each release lists the SHA-256 of its files. Compare them with `shasum -a 256 anonymize.py ANONYMIZE.md` (`Get-FileHash` in PowerShell), and check the version with `python3 anonymize.py --version`.
 - Run the tests, which never reach a real Claude and take three to four minutes and up to 1.3 GB of memory: `python3 -m unittest test_anonymize`
+- On Windows, write `py -3` for `python3`. The tests that make links are skipped there unless you are an administrator or have Developer Mode on.
 
 ## What it cannot promise
 
 - **The copy is pseudonymized, not anonymous** in the sense of the GDPR. Order numbers, record IDs, dates, places and what people wrote stay, because they are what makes the conversations useful. Someone with other data could still recognise a person. Treat the copy as confidential. It is still personal data, so your own rules for such data apply to it. To hide more, add those fields to the rules.
 - No automatic check finds everything. Fields are hidden because a rule names them; names in free text are found by Claude, which can miss some, or be misled by text written to do so. The last check is your own look at the report.
 - Some things written in text are too short or too common to tell: a password of fewer than six characters next to its label (`password: ab12`), or one phone number written in two ways, which can get two stand-ins. An order number shaped like a phone number is swapped as one.
-- A key that is a single ordinary lowercase word (`"memory_key": "history"`), in a field whose name is only a guess, is emptied in that field and stays where it appears in the chats, unless the conversation says it is a key or the rules name the field.
+- A key that is a single ordinary lowercase word of up to twelve letters (`"memory_key": "history"`), in a field whose name is only a guess, is emptied in that field and stays where it appears in the chats, unless a message there says it is one in a usual way ("my api key is history") or the rules name the field.
 - Everything after `Cookie:` on a line is removed, ordinary words too.
 - Screenshots and other files inside the export are taken out, or stop the run: nothing can check them.
 - An answer logged in pieces, as it was streamed, is put together before it is checked: pieces in a field named `delta`, `chunk` or `new_token` (also `textDelta` and the like, and LangSmith's `events[].kwargs.token`), in the order they were logged. Answers are told apart by their ID, their index, and where one ends. Two answers mixed piece by piece with none of these are read as one, so a name split over two pieces could stay.
@@ -60,7 +61,7 @@ All three run on your own Claude account, under your own agreement with Anthropi
 
 ## Needs
 
-macOS or Linux, Python 3.9 or newer, and [Claude Code](https://claude.com/claude-code). Windows is not supported yet. Parquet and Zip files have to be converted or unpacked first.
+macOS, Linux or Windows, Python 3.9 or newer, and [Claude Code](https://claude.com/claude-code). Parquet and Zip files have to be converted or unpacked first.
 
 ## Help
 

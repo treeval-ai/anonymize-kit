@@ -33,16 +33,24 @@ import anonymize  # noqa: E402
 # $FAKE_CLAUDE_LOG.
 FAKE_BIN = tempfile.mkdtemp()
 atexit.register(shutil.rmtree, FAKE_BIN, True)
-with open(os.path.join(FAKE_BIN, "claude"), "w") as _f:
-    _f.write(f"""#!{sys.executable}
+WINDOWS = os.name == "nt"
+FAKE = f"""#!{sys.executable}
 import json, os, sys
+if os.name == "nt":  # as the real one: UTF-8, whatever the old Windows encoding is
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
 if sys.argv[1:3] == ["auth", "status"]:
     print(json.dumps({{"loggedIn": True, "email": os.environ.get("FAKE_CLAUDE_ACCOUNT", "")}}))
     sys.exit(0)
 text = sys.stdin.read()
 if os.environ.get("FAKE_CLAUDE_LOG"):
-    with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as f:
-        f.write(text + "\\n")
+    with open(os.environ["FAKE_CLAUDE_LOG"] + ".lock", "a+") as turn:
+        if os.name == "nt":  # several run at a time, and Windows lets their lines overwrite each other
+            import msvcrt
+            turn.seek(0)
+            msvcrt.locking(turn.fileno(), msvcrt.LK_LOCK, 1)
+        with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as f:
+            f.write(text + "\\n")
 second = sys.argv[sys.argv.index("--system-prompt") + 1].startswith("You check an anonymized copy")
 flags = json.loads(os.environ.get("FAKE_CLAUDE_FLAGS") or "[]") if second else []
 items = [{{"text": f[0], "type": f[1], **({{"field": f[3]}} if len(f) > 3 else {{}})}} for f in flags
@@ -50,8 +58,22 @@ items = [{{"text": f[0], "type": f[1], **({{"field": f[3]}} if len(f) > 3 else {
 reply = os.environ.get("FAKE_CLAUDE_REPLY") if second else None  # a reply as written, for the second read
 print(json.dumps({{"result": reply or json.dumps({{"items": items}}), "total_cost_usd": 0}}))
 sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT") or 0) if second else 0)  # a reader that fails after printing
-""")
-os.chmod(os.path.join(FAKE_BIN, "claude"), 0o755)
+"""
+if WINDOWS:  # a real claude.exe: pip's small program that starts the script packed behind it
+    import io as _io
+    import zipfile
+    import pip._vendor.distlib as distlib
+    _zip = _io.BytesIO()
+    with zipfile.ZipFile(_zip, "w") as _z:
+        _z.writestr("__main__.py", FAKE.split("\n", 1)[1])
+    with open(os.path.join(os.path.dirname(distlib.__file__), "t64.exe"), "rb") as _f:
+        _exe = _f.read() + f'#!"{sys.executable}"\r\n'.encode() + _zip.getvalue()
+    with open(os.path.join(FAKE_BIN, "claude.exe"), "wb") as _f:
+        _f.write(_exe)
+else:
+    with open(os.path.join(FAKE_BIN, "claude"), "w") as _f:
+        _f.write(FAKE)
+    os.chmod(os.path.join(FAKE_BIN, "claude"), 0o755)
 os.environ["PATH"] = FAKE_BIN + os.pathsep + os.environ["PATH"]
 if subprocess.run(["claude", "auth", "status"], capture_output=True, text=True).stdout != '{"loggedIn": true, "email": ""}\n':
     sys.exit(f"the stand-in for claude in {FAKE_BIN} does not run, so a test could reach the real one: nothing was tested")
@@ -94,7 +116,144 @@ class Boundary(unittest.TestCase):
         self.assertEqual(used - {
             "argparse", "base64", "bisect", "bz2", "collections", "concurrent.futures", "contextlib", "csv", "fcntl",
             "functools", "gzip", "hashlib", "html", "io", "itertools", "json", "lzma", "msvcrt", "os", "random", "re",
-            "subprocess", "sys", "tempfile", "threading", "unicodedata", "urllib.parse", "zlib"}, set())
+            "subprocess", "sys", "tempfile", "threading", "time", "unicodedata", "urllib.parse", "zlib"}, set())
+
+
+def make_link(target, path):
+    """A link, or a skipped test where Windows lets only administrators and developers make one."""
+    try:
+        os.symlink(target, path)
+    except OSError:
+        if not WINDOWS:
+            raise
+        raise unittest.SkipTest("this Windows account cannot make links")
+
+
+class OnWindows(unittest.TestCase):
+    """What differs on Windows, tried on every system where that is possible."""
+
+    def test_claude_is_started_by_the_full_path_of_its_exe(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        here, native, npm = (os.path.join(os.path.realpath(tmp.name), n) for n in ("here", "native", "npm"))
+        inside = os.path.join(npm, "node_modules", "@anthropic-ai", "claude-code", "bin")
+        for folder in (here, native, inside):
+            os.makedirs(folder)
+            with open(os.path.join(folder, "claude.exe"), "w"):
+                pass
+        for name in ("claude", "claude.cmd"):
+            with open(os.path.join(npm, name), "w"):
+                pass
+        back = os.getcwd()
+        self.addCleanup(os.chdir, back)
+        os.chdir(here)  # the folder of the export: a claude.exe in it is never started
+        for path, found in (([native, npm], os.path.join(native, "claude.exe")), ([npm], os.path.join(inside, "claude.exe")),
+                            (["", ".", f'"{native}"'], os.path.join(native, "claude.exe")), (["", "."], None)):
+            with mock.patch.object(anonymize, "WINDOWS", True), mock.patch.dict(os.environ, PATH=os.pathsep.join(path)):
+                if found:
+                    self.assertEqual(anonymize.claude_command(), found)
+                else:
+                    self.assertRaises(FileNotFoundError, anonymize.claude_command)
+        with mock.patch.object(anonymize, "WINDOWS", False):
+            self.assertEqual(anonymize.claude_command(), "claude")
+        os.chdir(back)
+
+    def test_a_claude_that_cannot_start_is_a_failed_piece(self):
+        def run(cmd, **kw):
+            raise PermissionError(13, "no")
+        with mock.patch.object(anonymize.subprocess, "run", run), mock.patch.object(anonymize, "_ACCOUNT", [""]):
+            with self.assertRaisesRegex(RuntimeError, r"PermissionError \(no\)"):
+                anonymize.ask_claude("x", "haiku")
+
+    def test_a_file_another_program_holds_stops_the_run_with_one_line(self):
+        def held(*paths):
+            raise PermissionError(13, "in use")
+        with mock.patch.object(anonymize.time, "sleep", lambda seconds: None), mock.patch.object(anonymize, "own", lambda path: None), \
+                mock.patch.object(anonymize.os, "remove", held), mock.patch.object(anonymize.os, "replace", held):
+            for change in (lambda: anonymize.remove("cleaned/data-001.csv"),
+                           lambda: anonymize.give_final_name("cleaned/partial-001.csv", "cleaned/data-001.csv")):
+                with self.assertRaises(SystemExit) as stopped:
+                    change()
+                self.assertIn("cannot delete or replace cleaned/data-001.csv (in use)", str(stopped.exception))
+
+    def test_a_file_held_for_a_moment_is_tried_again(self):
+        tries = []
+
+        def held_once(path):
+            tries.append(path)
+            if len(tries) == 1:
+                raise PermissionError(13, "in use")
+        with mock.patch.object(anonymize.time, "sleep", lambda seconds: None), mock.patch.object(anonymize.os, "remove", held_once):
+            anonymize.remove("cleaned/data-001.csv")
+        self.assertEqual(len(tries), 2)
+
+    def test_one_answer_that_cannot_be_saved_does_not_lose_the_others(self):
+        saved = []
+
+        def save(name, data):
+            if "b03" in name:
+                anonymize.stop("cannot delete or replace b03")
+            saved.append(name)
+        todo, args = [(f"b{n:02}", "x") for n in range(10)], mock.Mock(model="haiku", parallel=2, use_my_claude_settings=False)
+        with mock.patch.object(anonymize, "save", save), mock.patch.object(anonymize, "ask_claude", lambda *a: ([], 0)), \
+                mock.patch.object(anonymize, "say", lambda *a, **k: None), self.assertRaises(SystemExit) as stopped:
+            anonymize.ask_all(todo, args, "", "found", "read", "the text")
+        self.assertEqual(len(saved), 9)
+        self.assertIn("Not read: 1 piece", str(stopped.exception))
+
+    def test_a_held_file_does_not_hide_why_the_run_stopped(self):
+        said, gone = [], []
+
+        def remove(path):
+            if path.endswith("1"):
+                anonymize.stop("cannot delete or replace it")
+            gone.append(path)
+
+        def make_copy(args):
+            anonymize.WROTE[:] = ["partial-1", "partial-2"]
+            anonymize.stop("NOT READY")
+        with mock.patch.object(anonymize, "WROTE", []), mock.patch.object(anonymize, "remove", remove), \
+                mock.patch.object(anonymize, "make_copy", make_copy), mock.patch.object(anonymize.os.path, "exists", lambda p: False), \
+                mock.patch.object(anonymize, "say", lambda what, **k: said.append(anonymize.CONTROL.sub(" ", what))), self.assertRaises(SystemExit) as stopped:
+            anonymize.cmd_clean(mock.Mock(by_hand=True))
+        self.assertEqual((str(stopped.exception), len(gone), len(said)), ("STOPPED: NOT READY", 1, 1))
+
+    def test_nothing_is_written_through_a_link_without_nofollow(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        theirs, link = os.path.join(tmp.name, "theirs"), os.path.join(tmp.name, "link")
+        with open(theirs, "w") as f:
+            f.write("theirs")
+        make_link(theirs, link)
+        with mock.patch.object(anonymize, "NOFOLLOW", 0), self.assertRaises(SystemExit):
+            anonymize.write_plain(link, "ours")
+        with open(theirs) as f:
+            self.assertEqual(f.read(), "theirs")
+
+    @unittest.skipUnless(WINDOWS, "only Windows has junctions")
+    def test_a_junction_is_a_link(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        other, at = os.path.join(tmp.name, "other"), os.path.join(tmp.name, "export", "in")
+        os.makedirs(other)
+        os.mkdir(os.path.dirname(at))
+        with open(os.path.join(other, "x.jsonl"), "w") as f:
+            f.write('{"a": "b"}')
+        subprocess.run(["cmd", "/c", "mklink", "/J", at, other], check=True, capture_output=True)
+        self.addCleanup(os.rmdir, at)
+        self.assertTrue(anonymize.is_link(at))
+        self.assertFalse(anonymize.is_link(other))
+        self.assertEqual(anonymize.find_files(os.path.dirname(at)), ([], [at + os.sep]))
+
+    @unittest.skipUnless(WINDOWS and sys.version_info >= (3, 12, 4), "only a newer Python on Windows closes a new folder")
+    def test_a_new_folder_is_closed_to_others(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "private")
+        anonymize.make_folder(path)
+        who = subprocess.run(["icacls", path], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(who.count(":(OI)(CI)(F)"), 3)  # the system, its administrators and the owner, in any language
+        self.assertEqual(who.count(":("), 3)
 
 
 class Folder(unittest.TestCase):
@@ -115,7 +274,7 @@ class Folder(unittest.TestCase):
             json.dump(r, f)
 
     def run_kit(self, *args, ok=True):
-        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.dir, capture_output=True, text=True)
+        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
         if ok:
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         else:
@@ -149,7 +308,7 @@ class Folder(unittest.TestCase):
                 json.dump({"items": [{"text": t, "type": k} for t, k in items]}, f)
 
     def run_raw(self, *args):
-        return subprocess.run([sys.executable, "-B", SCRIPT, *args], cwd=self.dir, capture_output=True, text=True)
+        return subprocess.run([sys.executable, "-B", SCRIPT, *args], cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
 
     def put_in(self, folder, name, text):
         os.makedirs(os.path.join(self.dir, folder), exist_ok=True)
@@ -270,7 +429,7 @@ class Kit(Folder):
         self.put("b.json", json.dumps(rec, indent=2))
         self.put("c.json", json.dumps({"meta": {"v": 1}, "data": rec}))
         self.put("d.json", "\n".join(map(json.dumps, rec)))
-        with open(os.path.join(self.dir, "export", "e.csv"), "w", newline="") as f:
+        with open(os.path.join(self.dir, "export", "e.csv"), "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, ["id", "email", "note"])
             w.writeheader()
             w.writerows(rec)
@@ -662,7 +821,7 @@ class Kit(Folder):
         self.assertTrue(all(len(r) == 2 for r in rows))
         self.assertNotIn("Alice", self.out("data-001.csv"))
 
-    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can open every folder")
+    @unittest.skipIf(WINDOWS or os.geteuid() == 0, "root can open every folder, and Windows has no mode that closes one")
     def test_an_unreadable_folder_stops_look(self):
         self.put("a.jsonl", json.dumps({"x": 1}))
         locked = os.path.join(self.dir, "export", "locked")
@@ -1337,7 +1496,7 @@ class Kit(Folder):
         self.run_raw("look", "export")
         self.rules(hide={".name": "Person"})
         env = dict(os.environ, PYTHONIOENCODING="cp1252")
-        p = subprocess.run([sys.executable, SCRIPT, "clean"], cwd=self.dir, capture_output=True, text=True, env=env, errors="replace")
+        p = subprocess.run([sys.executable, SCRIPT, "clean"], cwd=self.dir, capture_output=True, text=True, encoding="utf-8", env=env, errors="replace")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_a_password_only_url_is_removed(self):
@@ -3515,7 +3674,7 @@ class Kit(Folder):
         self.setup_one({"session": "s1", "note": "hi"})
         os.makedirs(os.path.join(self.dir, "cleaned"))
         target = os.path.join(self.dir, "export", "x.jsonl")
-        os.symlink(target, os.path.join(self.dir, "cleaned", ".made-by-anonymize"))
+        make_link(target, os.path.join(self.dir, "cleaned", ".made-by-anonymize"))
         with open(target, encoding="utf-8") as f:
             before = f.read()
         p = self.run_raw("clean", "--skip-reading")
@@ -3524,7 +3683,7 @@ class Kit(Folder):
         with open(target, encoding="utf-8") as f:
             self.assertEqual(f.read(), before)
         os.remove(os.path.join(self.dir, "cleaned", ".made-by-anonymize"))
-        os.symlink(target, os.path.join(self.dir, "private", "key.json.tmp"))  # where a file is written, not a mark
+        make_link(target, os.path.join(self.dir, "private", "key.json.tmp"))  # where a file is written, not a mark
         p = self.run_raw("clean", "--skip-reading")
         self.assertNotEqual(p.returncode, 0)
         self.assertNotIn("Traceback", p.stderr)
@@ -3727,7 +3886,7 @@ class Kit(Folder):
         with open(target, encoding="utf-8") as f:
             before = f.read()
         os.remove(os.path.join(self.dir, "private", "fields.txt"))
-        os.symlink(target, os.path.join(self.dir, "private", "fields.txt"))
+        make_link(target, os.path.join(self.dir, "private", "fields.txt"))
         p = self.run_raw("look", "export")
         self.assertNotIn("Traceback", p.stderr)
         with open(target, encoding="utf-8") as f:
@@ -4048,7 +4207,7 @@ class Kit(Folder):
         target = os.path.join(self.dir, "private", "tocheck")
         if os.path.isdir(target):
             shutil.rmtree(target)
-        os.symlink(os.path.join(self.dir, "export"), target)
+        make_link(os.path.join(self.dir, "export"), target)
         p = self.run_raw("clean", "--skip-reading")
         self.assertNotEqual(p.returncode, 0)
         self.assertTrue(os.path.exists(victim))
@@ -4161,7 +4320,7 @@ class Kit(Folder):
         with open(outside, "w") as f:
             json.dump({"session": "s9", "secret_note": "Dana's medical file"}, f)
         self.put("x.jsonl", json.dumps({"session": "s1", "note": "hi"}))
-        os.symlink(outside, os.path.join(self.dir, "export", "extra.json"))
+        make_link(outside, os.path.join(self.dir, "export", "extra.json"))
         p = self.run_raw("look", "export")
         with open(os.path.join(self.dir, "private", "fields.txt"), encoding="utf-8") as f:
             self.assertNotIn("medical", f.read())
@@ -5391,9 +5550,14 @@ class Kit(Folder):
 
 def anonymize_lock(folder):
     """Hold the kit's lock on a folder, as a run in progress would."""
-    import fcntl
-    f = open(os.path.join(folder, ".lock"), "a")
-    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    f = open(os.path.join(folder, ".lock"), "a+")
+    if WINDOWS:
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     return f
 
 
@@ -5495,7 +5659,7 @@ class TheAssistantsSession(Folder):
         self.assertIn("Second read: to do (", p.stdout)
         self.assertNotIn("a separate Claude reads", p.stdout)
         for command in ("read", "clean"):
-            self.assertIn("only after the person said yes", subprocess.run([sys.executable, "-B", SCRIPT, command, "--help"], capture_output=True, text=True).stdout.replace("\n", " "))
+            self.assertIn("only after the person said yes", subprocess.run([sys.executable, "-B", SCRIPT, command, "--help"], capture_output=True, text=True, encoding="utf-8").stdout.replace("\n", " "))
 
     def test_not_ready_gives_no_numbers_to_work_through_when_it_has_none(self):
         self.setup_one({"session": "s1", "a": "zq-9f8e7d6c5b"})
@@ -5602,6 +5766,7 @@ class TheFolders(Folder):
         self.run_raw("read", "--estimate")
         self.assertEqual(self.tree(), before)
 
+    @unittest.skipIf(WINDOWS, "Windows keeps no such file modes")
     def test_only_the_person_can_read_the_folders(self):
         here = os.umask(0o022)
         self.addCleanup(os.umask, here)
@@ -5614,6 +5779,7 @@ class TheFolders(Folder):
                 for n in names + dirs:
                     self.assertEqual(os.stat(os.path.join(at, n)).st_mode & 0o077, 0, n)
 
+    @unittest.skipIf(WINDOWS, "Windows keeps no such file modes")
     def test_folders_that_were_there_empty_are_closed_to_others_too(self):
         self.put("x.jsonl", '{"a": "b"}')
         for name in ("private", "cleaned"):
@@ -5635,7 +5801,7 @@ class TheFolders(Folder):
 
         def replaced():
             os.rename(path, path + ".old")
-            os.symlink(other, path)
+            make_link(other, path)
         for change in (lambda: self.put("x.jsonl", '{"msg": "another"}'), lambda: os.remove(path), replaced):
             self.put("x.jsonl", '{"msg": "permitted trace"}')
             self.run_raw("look", "export")
@@ -5666,7 +5832,7 @@ class TheFolders(Folder):
 
     def test_what_a_mac_a_tool_or_an_earlier_run_leaves_is_not_named_as_unread(self):
         self.put("x.jsonl", '{"msg": "permitted trace"}')
-        for name in (".DS_Store", "anonymized-traces.zip", "notes.pdf"):
+        for name in (".DS_Store", "desktop.ini", "Thumbs.db", "anonymized-traces.zip", "notes.pdf"):
             self.put(name, "x")
         for folder in (".claude", "__pycache__", ".cache"):
             os.mkdir(os.path.join(self.dir, "export", folder))
@@ -5676,13 +5842,21 @@ class TheFolders(Folder):
         listed = p.stdout.split("NOT READ")[1].split("Parquet")[0]
         self.assertIn("notes.pdf", listed)
         self.assertIn(".cache", listed)
-        for name in (".DS_Store", "anonymized-traces.zip", ".claude", "__pycache__"):
+        for name in (".DS_Store", "desktop.ini", "Thumbs.db", "anonymized-traces.zip", ".claude", "__pycache__"):
             self.assertNotIn(name, listed)
+
+    def test_rules_saved_with_a_mark_at_the_start_are_read(self):
+        self.put("x.jsonl", '{"name": "Dana Levi"}')
+        self.run_raw("look", "export")
+        self.put_in("private", "rules.json", "\ufeff" + json.dumps({"hide": {".name": "Person"}}))
+        p = self.run_raw("clean", "--skip-reading")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Person_1", self.out())
 
     def test_an_export_given_as_a_link_is_refused_and_its_target_named(self):
         self.put_in("elsewhere", "other.jsonl", '{"a": "b"}')
         for name, target in (("link.jsonl", "elsewhere/other.jsonl"), ("link", "elsewhere")):
-            os.symlink(os.path.join(self.dir, target), os.path.join(self.dir, name))
+            make_link(os.path.join(self.dir, target), os.path.join(self.dir, name))
             for given in (name, name + "/")[:2 if name == "link" else 1]:
                 p = self.run_raw("look", given)
                 self.assertNotEqual(p.returncode, 0, given)
@@ -5702,6 +5876,13 @@ R = "[removed]"
 OPAQUE = "qJm7Vr2Fu8" "Np6Zx4"
 PERSON = {"hide": {".name": "Person"}}
 BY_S = {"conversation": [".s"]}
+# A chat that calls the held-back word W a key, and one that does not
+SAID = ("my secret key is W", "secret key: W", "The password was set to W", "my api key is: W", "API key: `W`", "api key is **W**", "pin code: W",
+        "secret token: W", "api keys: W", "credentials: W", "signing key: W", "the encryption key is W", "my recovery code is W", "accessToken: W", "clientSecret=W",
+        "the password is now W", "password has been reset to W", "my secret key is \u201cW\u201d", "signing_key = W, so W",
+        "Here are the credentials:\napi_key: W\nThen I typed W", "Credentials:\n  token: W", "Recovery codes:\ntoken: W", "credentials: secret: W",
+        "The access code is: pin W", "Login code: passcode W", "recovery code: signing key is W", "Check the api\nkey: Authorization: Bearer W", "api\nkey: token Bearer W", "**API key:** W", "- **Secret key:**  `W`", "My auth code is W, enter W", "api_key:" + " " * 40 + "W")
+UNSAID = ("the memory key is W", "the encryption key W", "a security code in your W", "credentials and W", "the key: W", "my recovery W", "an access token from W")
 # (what it is about, the records, the rules, the records of the copy)
 CASES = [
     # fields named for a credential
@@ -5760,6 +5941,10 @@ CASES = [
          "set api_key=W, then W again", "my api key is W and W", "secret: W or W", "Authorization: Bearer W / W", "X-Api-Key: W / W",
          "see https://a.example.com/reset?token=W and W", "passcode W, W", "pw W, W"))]
      + [{"s": "x", "reset_token": R, "msg": f"my {R}, and a pw {R} lesson? no: {R}"}]),
+    ("a held back word after a longer label, or in marks", [{"s": str(i), "reset_token": "mapletree", "msg": t.replace("W", "mapletree")} for i, t in enumerate(SAID)], BY_S,
+     [{"s": str(i), "reset_token": R, "msg": t.replace("W", R)} for i, t in enumerate(SAID)]),
+    ("a held back word beside such a label, with nothing that says it is one", [{"s": str(i), "memory_key": "history", "msg": t.replace("W", "history")} for i, t in enumerate(UNSAID)], BY_S,
+     [{"s": str(i), "memory_key": R, "msg": t.replace("W", "history")} for i, t in enumerate(UNSAID)]),
     ("a plain word under a guess, in a pair or a list inside JSON in a text", [{"s": "1", "line": 'INFO {"items": [{"name": "memory_key", "value": "history"}], "args": ["--question-key", "question"]}',
                                                                                  "msg": "my history and a question"}], BY_S,
      [{"s": "1", "line": f'INFO {{"items": [{{"name": "memory_key", "value": "{R}"}}], "args": ["--{R}-key", "{R}"]}}', "msg": f"my {R} and a {R}"}]),
@@ -5967,6 +6152,25 @@ class WhatGoesAndWhatStays(Folder):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         left = [(about, sorted({v for v in below(json.loads(x)) if v in below(w)})) for (about, w, _), x in zip(found, self.out().splitlines())]
         self.assertEqual([x for x in left if x[1]], [])
+
+    def test_a_long_run_of_spaces_after_a_label_takes_no_time(self):
+        started = time.monotonic()
+        for text in ("password" + " " * 100000, "password" + " " * 100000 + "1", "my secret key is" + " " * 100000 + "1", "password: " + "*" * 100000):
+            self.assertEqual(anonymize.called_secret(text) - {"key"}, set())
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_an_ordinary_sentence_about_a_code_names_no_key(self):
+        for text in ("The access code is invalid, so the form is invalid", "Your verification code was sent to you", "Your credentials were updated", "Your verification code is valid. Enter a valid address.", "The license key is live on the live server",
+                     "reset(email: string, verification_code: string)", "The access code is unavailable right now", "Your API keys are read-only", "The verification code is case-sensitive"):
+            self.assertEqual(anonymize.called_secret(text), set(), text)
+
+    def test_the_report_shows_a_message_that_is_only_a_held_back_word(self):
+        self.put("x.jsonl", json.dumps({"s": "1", "set": [{"name": "memory_key", "value": "history"}], "msg": "history"}))
+        self.run_raw("look", "export")
+        self.rules(text=[".msg"], conversation=[".s"], hide={})
+        self.assertEqual(self.run_raw("clean", "--skip-reading").returncode, 0)
+        shown = self.report().split('class="conv', 1)[1]
+        self.assertEqual(shown.count("history"), 2)  # the message, in the original and in the copy
 
     def test_each_case(self):
         for about, records, rules, want in CASES:
@@ -6399,9 +6603,9 @@ class ClearStops(Folder):
         self.put("x.jsonl", '{"a": "b"}')
         self.put("notes.md", "hi")
         for _ in range(2):  # the second time with private/ and cleaned/ there
-            p = subprocess.run([sys.executable, "anonymize.py", "look", "."], cwd=here, capture_output=True, text=True)
+            p = subprocess.run([sys.executable, "anonymize.py", "look", "."], cwd=here, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn("cleaned copy (1 file):\n    ./notes.md\n", p.stdout)
+            self.assertIn(f"cleaned copy (1 file):\n    .{os.sep}notes.md\n", p.stdout)
 
     def test_what_is_in_quotes_in_a_header_separates_no_columns(self):
         for n, (head, row, names) in enumerate((('id,name,"notes;a;b;c;d"', '1,Dana Levi,"x;y;z"', ["id", "name", "notes;a;b;c;d"]), ('id;name;"a,b,c,d"', "1;Dana Levi;2,5", ["id", "name", "a,b,c,d"]),
@@ -6464,7 +6668,7 @@ class Documents(Folder):
         seen = []
 
         def run(cmd, **kw):
-            seen.append(" ".join({"": '""', "haiku": "<model>", anonymize.READ_PROMPT: "<prompt>"}.get(x, x) for x in cmd))
+            seen.append(" ".join({anonymize.claude_command(): "claude", "": '""', "haiku": "<model>", anonymize.READ_PROMPT: "<prompt>"}.get(x, x) for x in cmd))
             out = {"email": ""} if cmd[1] == "auth" else {"result": '{"items": []}'}
             return subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")
         with mock.patch.object(anonymize.subprocess, "run", run), mock.patch.object(anonymize, "_ACCOUNT", []):
