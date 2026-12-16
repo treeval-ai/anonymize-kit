@@ -172,7 +172,7 @@ You won't see the details it finds, or the names of their fields: they are in th
 
 Open the report for them with `open private/report.html` on a Mac, `xdg-open private/report.html` on Linux or `start private/report.html` on Windows. Then **ask**:
 
-> **Step 4 of 4: your check.** I've opened a report in your browser. It shows up to 20 conversations, with the swapped details highlighted and a switch to compare with the original. Very long conversations and messages are shortened there; the copy itself is complete. Tick "Looks fine" as you go. Two questions: did you spot anything private? And is there an ordinary word in the list "The words swapped most often" that should have stayed?
+> **Step 4 of 4: your check.** I've opened a report in your browser. Its top line marks **Check**: after this, only the upload is left. It shows up to 20 conversations, with the swapped details highlighted and a switch to compare with the original. Very long conversations and messages are shortened there; the copy itself is complete. Tick "Looks fine" as you go. Two questions: did you spot anything private? And is there an ordinary word in the list "The words swapped most often" that should have stayed?
 
 If `clean` said Claude listed details it could not find, ask them to look at that list near the top of the report too. Don't open the report yourself. If they find something private, add it to `also_hide`, or its field to `hide`; if an ordinary word should stay, add it to `never_hide`. Then run `read` and `clean` again and reopen the report.
 

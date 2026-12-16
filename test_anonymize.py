@@ -4713,6 +4713,40 @@ class Kit(Folder):
         self.assertEqual(x["log"], "step 0: (a PNG image file, removed) done")
         self.assertNotIn("dana@example.com", self.out())
 
+    def test_phones_as_people_write_them_in_many_countries(self):
+        for s in ("01 23 45 67 89", "01.23.45.67.89", "01-23-45-67-89", "01\xa023\xa045\xa067\xa089", "0470 12 34 56", "0470/12.34.56",
+                  "030.1234567", "0151.23456789", "020.7946.0958", "+33.1.23.45.67.89", "+44.20.7946.0958", "+33.612.345.678",
+                  "+49.30.1234567", "+39 011.1234567", "+44 020.7946.0958", "0033 01 23 45 67 89", "+33 1 23 45 67 89", "+33 1 23 45 67 89", "+33 (0)1 23 45 67 89",
+                  "+44 (0)20 7946 0958", "+44 (0) 20  7946 0958", "+49 (0)30 1234567", "+32 2 123 45 67", "+31 6 12345678", "+46 8 123 456 78",
+                  "+972 3 123 4567", "+61 2 9374 4000"):
+            for around in ("Reach me on {}, after five", "Tel:{}", "{}", "({})", "{} or by mail", "call {}.", "appel de {} de 9h", "06 12 34 56 78/{}" if s[0] == "0" and s[2] == " " else "{}"):
+                text = around.format(s)
+                found = {text[a:b] for a, b, k, _ in anonymize.found_in(text) if k == "Phone"}
+                self.assertIn(s, found, text)
+
+    def test_amounts_dates_versions_and_addresses_are_no_phones(self):
+        import random
+        r, n = random.Random(5), lambda a, b: r.randint(a, b)
+        kinds = [lambda: f"{n(0, 255)}.{n(0, 255)}.{n(0, 255)}.{n(0, 255)}", lambda: f"{n(0, 99):02}.{n(0, 255):03}.{n(0, 99):02}.{n(0, 255)}",
+                 lambda: f"{n(1, 31):02}.{n(1, 12):02}.{n(0, 99):02}", lambda: f"{n(1, 31):02}.{n(1, 12):02}.{n(1990, 2030)}",
+                 lambda: f"{n(1, 12):02}.{n(1990, 2030)}", lambda: f"{n(0, 23):02}.{n(0, 59):02}", lambda: f"{n(0, 23):02}:{n(0, 59):02}:{n(0, 59):02}.{n(0, 999999):06}",
+                 lambda: f"{n(0, 9999)}.{n(0, 99):02}", lambda: f"{n(0, 99):03}.{n(0, 999):03}", lambda: f"{n(0, 180)}.{n(0, 9999):04}",
+                 lambda: f"{n(1, 99)}.{n(0, 999):03}.{n(0, 999):03}", lambda: f"{n(1, 99)}.{n(0, 999):03}.{n(0, 999):03},{n(0, 99):02}",
+                 lambda: ":".join(f"{n(0, 99):02}" for _ in range(6)), lambda: "-".join(f"{n(0, 99):02}" for _ in range(6)),
+                 lambda: " ".join(f"{n(0, 99):02}" for _ in range(8)), lambda: f"{n(0, 99):02}.{n(0, 99):02}.{n(0, 99):02}.{n(0, 99):02}",
+                 lambda: f"{r.uniform(0, 180):.6f}", lambda: f"{r.uniform(0, 180):010.6f}", lambda: f"{n(1, 180)} {r.uniform(0, 99999):.{n(1, 8)}f}",
+                 lambda: "-".join(f"{n(0, 255):02x}" for _ in range(5)) + f"-{n(160, 255):02x}", lambda: " ".join(f"{n(0, 255):02X}" for _ in range(16)),
+                 lambda: " -".join(str(n(1, 999)) for _ in range(4)), lambda: f"{n(1990, 2030)} {n(1, 12):02} {n(1, 31):02} {n(0, 23):02} {n(0, 59):02} {n(0, 59):02}",
+                 lambda: f"{n(1, 9)}.{n(1, 9)}00.000.000", lambda: str(n(0, 99999))]
+        for _ in range(20_000):
+            text = r.choice(("", "a ", "x=", "(", "\n")) + r.choice(("", "+")) + r.choice(kinds)()
+            for _ in range(n(0, 2)):
+                text += r.choice((" ", " ", "-", " - ", "/", " +", ", ")) + r.choice(kinds)()
+            plain = [m.span() for k, rx in anonymize.PATTERNS[:-4] if k == "Phone" for m in rx.finditer(text)]  # as 1.1.1 did
+            new = [m.group() for k, rx in anonymize.PATTERNS[-4:] for m in rx.finditer(text)
+                   if not any(x < m.end() and m.start() < y for x, y in plain)]
+            self.assertEqual((text, new), (text, []))
+
     def test_each_step_skips_a_screenshot_quickly(self):
         import base64, random
         png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + random.Random(7).randbytes(400_000)).decode()
@@ -4723,15 +4757,14 @@ class Kit(Folder):
             return time.process_time() - start
         self.assertLess(took(lambda: anonymize.b64_spans(png)), 0.15)  # no start in it decoded whole
         log = "step 1: " + png + " done, dana@example.com"
-        fast = min(took(lambda: anonymize.found_in(log)) for _ in range(3))  # the file blanked out first
-        keep = anonymize.without_files
+        searched, views = [], anonymize.views
         try:
-            anonymize.without_files = lambda s: s
-            slow = min(took(lambda: anonymize.found_in(log)) for _ in range(3))
+            anonymize.views = lambda s: searched.append(s) or views(s)
+            found = [k for _, _, k, _ in anonymize.found_in(log)]
         finally:
-            anonymize.without_files = keep
-        self.assertLess(fast, 0.85 * slow)
-        self.assertEqual([k for _, _, k, _ in anonymize.found_in(log)], ["Email"])
+            anonymize.views = views
+        self.assertEqual(found, ["Email"])
+        self.assertEqual([png[:40] in s for s in searched], [False])  # searched once, with the file blanked out
         g = anonymize.Group()
         st = anonymize.StandIns.__new__(anonymize.StandIns)
         st.secrets, st.written, st.map, st.prints, st.raw, st.count, st.taken = set(), set(), {}, set(), {}, {}, set()

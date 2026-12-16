@@ -41,7 +41,7 @@ import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
@@ -76,6 +76,22 @@ PATTERNS = [
     # digits, or 9 for a short area code ("03-1234567"), so never a date or a postcode ("02139-4307")
     ("Phone", re.compile(r"(?<![\w.,/:+-])\(?(?=0(?:\D?\D?\d){9,11}(?!\D?\d))0[1-9]\d{0,3}\)?[ /-]\d{3,8}(?:[ -]\d{2,4}){0,2}(?![\w/:-]|[.,]\d)")),
     ("Phone", re.compile(r"(?<![\w.,/:+-])0[2-489][ -]\d{7}(?![\w/:-]|[.,]\d)")),
+    # More ways to group one, each exactly as written, so that amounts, dates, versions and addresses of computers stay.
+    # In pairs, with one sign throughout, and not part of a longer row or of bytes: "01 23 45 67 89", "01.23.45.67.89",
+    # "+33 01 23 45 67 89"; "0470/12.34.56"
+    ("Phone", re.compile(r"(?<![\w+-])(?<!\d[ \xa0 :.,])(?<!\b\d[a-fA-F][ \xa0 ])(?<!\b[0-9a-fA-F]{2}[ \xa0 ][a-fA-F]{2}[ \xa0 ])(?<!\b[Vv]ersion )(?:(?:\+|00)[1-9]\d{0,2}[ \xa0 ])?"
+                         r"(?:0[1-9]([ \xa0 .-])\d\d(?:\1\d\d){3}|04\d\d[ \xa0 /.]\d\d([ \xa0 .])\d\d\2\d\d)"
+                         r"(?!\w|[:.,]\d|-[0-9a-fA-F]|[ \xa0 ](?:\d[0-9a-fA-F]|[a-fA-F]\d|[a-fA-F]{2}[ \xa0 ][0-9a-fA-F]{2})\b)")),
+    # An area with its 0, and dots: "030.1234567", "020.7946.0958", "+39 011.1234567"
+    ("Phone", re.compile(r"(?<![\w/+-])(?<!\d[ \xa0 :.,])(?<!\b[Vv]ersion )(?:(?:\+|00)[1-9]\d{0,2}[ \xa0 ])?"
+                         r"(?:0[1-9]\d\.\d{7,8}|0[1-9]\d{2,3}\.\d{6,8}|0[1-9]\d{1,3}\.\d{3,4}\.\d{4})(?!\w|[:.,/-]\d|[ \xa0 ]\d)")),
+    # From abroad, with dots: "+33.1.23.45.67.89", "+44.20.7946.0958", "+33.612.345.678", "+49.30.1234567"
+    ("Phone", re.compile(r"(?<![\w+])\+[1-9]\d{0,2}(?:\.\d(?:\.\d\d){4}|\.\d{2,5}\.\d{3,4}\.\d{4}|\.[3-9]\d\d\.(?!000)\d{3}\.\d{3}"
+                         r"|\.[1-9]\d{1,4}\.\d{6,8})(?!\w|[:.,/-]\d)")),
+    # From abroad, with an area of one digit or a 0 in brackets: "+33 1 23 45 67 89", "+46 8 123 456 78", "+44 (0)20 7946 0958"
+    ("Phone", re.compile(r"(?<![\w+])(?=\+(?:[ \xa0 ()-]{0,3}\d){8,15}(?![ \xa0 -]{0,2}\d))\+[1-9]\d{0,2}"
+                         r"(?:(?:[ \xa0 ]{0,2}|-)\(0\)(?:[ \xa0 ]{0,2}|-)[1-9]\d{0,4}|(?:[ \xa0 ]{1,2}|-)\(?[1-9]\d{0,4}\)?)"
+                         r"(?:(?:[ \xa0 ]{1,2}|-)\d{2,8}){1,6}(?![ \xa0 -]{0,2}\d|\w|[:.,]\d)")),
 ]
 # An IBAN: a country, its check digits, and exactly as many characters as that country uses.
 IBAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}")
