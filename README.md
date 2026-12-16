@@ -1,8 +1,25 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/swap-dark.svg">
+  <img src="images/swap-light.svg" width="100%" alt="treeval. The name Dana Whitfield in a message becomes Person_17.">
+</picture>
+
 # Anonymize kit
 
-Swaps the private details in an export of your AI agent's conversations for stand-ins, such as `Person_17`, so you can share the conversations with [Treeval](https://treeval.ai). You run it yourself, with your own Claude Code.
+Swap your customers' names and contact details for stand-ins before you share your AI agent's conversations with [Treeval](https://treeval.ai). The kit makes a cleaned copy of your export and removes passwords too. It runs on your computer, with your own Claude Code.
 
-It is one Python file that uses only the standard library, plus a guide that your Claude follows. **To use it, open [ANONYMIZE.md](ANONYMIZE.md).** This page is for whoever has to decide whether it is safe to run.
+**Using it is optional.** Your upload link also takes an export as it is.
+
+## How it works
+
+1. **Clean.** [Download the kit](https://github.com/treeval-ai/anonymize-kit/releases/latest/download/anonymize-kit.zip), unpack it, and put your export in the same folder. Open Claude Code there and say: *Follow ANONYMIZE.md to anonymize my export.* Claude first tells you what it will see, and you choose.
+2. **Check.** A report opens in your browser and shows what was swapped. You have the last look. Tell Claude it looks right, and it makes `anonymized-traces.zip`.
+3. **Upload.** Open the private link Treeval sent you and drop the zip there. The kit itself sends nothing to Treeval.
+
+You need Python 3.9 or newer and [Claude Code](https://claude.com/claude-code), on a Mac, Linux or Windows computer. Parquet and Zip files have to be converted or unpacked first. The full guide is [ANONYMIZE.md](ANONYMIZE.md).
+
+## Is it safe to run?
+
+The rest of this page is for whoever has to decide that. The kit is one Python file that uses only the standard library, plus the guide that your Claude follows.
 
 ## What this does to your machine
 
@@ -58,10 +75,6 @@ All three run on your own Claude account, under your own agreement with Anthropi
 - Screenshots and other files inside the export are taken out, or stop the run: nothing can check them.
 - An answer logged in pieces, as it was streamed, is put together before it is checked: pieces in a field named `delta`, `chunk` or `new_token` (also `textDelta` and the like, and LangSmith's `events[].kwargs.token`), in the order they were logged. Answers are told apart by their ID, their index, and where one ends. Two answers mixed piece by piece with none of these are read as one, so a name split over two pieces could stay.
 - Other pieces are not put together: lists called `chunks` or `tokens`, word-by-word odds (`logprobs`), and answers streamed under other names, such as a `message.content` per word. `look` points out the first three. If they hold an answer, hide that field whole.
-
-## Needs
-
-macOS, Linux or Windows, Python 3.9 or newer, and [Claude Code](https://claude.com/claude-code). Parquet and Zip files have to be converted or unpacked first.
 
 ## Help
 
