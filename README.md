@@ -42,16 +42,17 @@ All three run on your own Claude account, under your own agreement with Anthropi
 
 ## Check it yourself
 
-- In `anonymize.py`, the section marked **THE BOUNDARY** opens and deletes every file, starts every `claude` command and prints every line. You can read it in a few minutes. The rest of the file lists folders, asks whether a file is there, its size and whether it is a link, and reads and writes through what that section opened. A test fails if it opens, deletes, starts or prints anything itself.
+- In `anonymize.py`, the section marked **THE BOUNDARY** opens and deletes every file, starts every `claude` command and prints every line about your export (the argument parser prints its own help and usage errors). You can read it in a few minutes. The rest of the file lists folders, asks whether a file is there, its size and whether it is a link, and reads and writes through what that section opened. A test fails if it opens, deletes, starts or prints anything itself.
 - The two prompts Claude gets are at the top of the file.
 - Each release lists the SHA-256 of its files. Compare them with `shasum -a 256 anonymize.py ANONYMIZE.md`, and check the version with `python3 anonymize.py --version`.
-- Run the tests, which never reach a real Claude and take three to four minutes: `python3 -m unittest test_anonymize`
+- Run the tests, which never reach a real Claude and take three to four minutes and up to 1.3 GB of memory: `python3 -m unittest test_anonymize`
 
 ## What it cannot promise
 
 - **The copy is pseudonymized, not anonymous** in the sense of the GDPR. Order numbers, record IDs, dates, places and what people wrote stay, because they are what makes the conversations useful. Someone with other data could still recognise a person. Treat the copy as confidential. It is still personal data, so your own rules for such data apply to it. To hide more, add those fields to the rules.
 - No automatic check finds everything. Fields are hidden because a rule names them; names in free text are found by Claude, which can miss some, or be misled by text written to do so. The last check is your own look at the report.
 - Some things written in text are too short or too common to tell: a password of fewer than six characters next to its label (`password: ab12`), or one phone number written in two ways, which can get two stand-ins. An order number shaped like a phone number is swapped as one.
+- A key that is a single ordinary lowercase word (`"memory_key": "history"`), in a field whose name is only a guess, is emptied in that field and stays where it appears in the chats, unless the conversation says it is a key or the rules name the field.
 - Everything after `Cookie:` on a line is removed, ordinary words too.
 - Screenshots and other files inside the export are taken out, or stop the run: nothing can check them.
 - An answer logged in pieces, as it was streamed, is put together before it is checked: pieces in a field named `delta`, `chunk` or `new_token` (also `textDelta` and the like, and LangSmith's `events[].kwargs.token`), in the order they were logged. Answers are told apart by their ID, their index, and where one ends. Two answers mixed piece by piece with none of these are read as one, so a name split over two pieces could stay.
@@ -59,7 +60,7 @@ All three run on your own Claude account, under your own agreement with Anthropi
 
 ## Needs
 
-macOS or Linux, Python 3.9 or newer, and [Claude Code](https://claude.com/claude-code). Windows will follow. Parquet and Zip files have to be converted or unpacked first.
+macOS or Linux, Python 3.9 or newer, and [Claude Code](https://claude.com/claude-code). Windows is not supported yet. Parquet and Zip files have to be converted or unpacked first.
 
 ## Help
 

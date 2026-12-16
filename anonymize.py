@@ -68,7 +68,7 @@ PATTERNS = [
     ("Secret", re.compile(r"(?<=://)[^\s/:]*:(?!\d{1,5}\?[\w.%-]+=)[^\s/]+(?=@[^\s/@]+)")),  # never a port: "//host:443?to=a@b.org"
     ("Email", re.compile(r"(?<![\w.+-])[\w.+-]+(?:['’][\w.+-]+)*@[\w-]+(?:\.[\w-]+)*"
                          r"\.(?!(?i:png|jpe?g|gif|webp|svg|avif|ico|bmp)\b)[A-Za-z]{2,}")),  # never "logo@2x.png"
-    ("Phone", re.compile(r"(?<![\w.])(?<!version )(?!1\d\d\.\d{3}\.)(?:\+?\d{1,3}[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\w)")),
+    ("Phone", re.compile(r"(?<![\w.])(?<!\bversion )(?!1\d\d\.\d{3}\.)(?:\+?\d{1,3}[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\w)")),
     ("Phone", re.compile(r"(?<!\w)\+\d{1,3}(?:[ -]?\(?\d{2,4}\)?){2,5}(?!\w)")),
     ("Id", re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")),
     # Phones as written at home, with the 0: "07700 900123", "020 7946 0958", "030 1234567", "050-1234567"; 10 to 12
@@ -87,7 +87,8 @@ IBAN_LENGTH = {x[:2]: int(x[2:]) for x in """AD24 AE23 AL28 AT20 AZ28 BA20 BE16 
 CZ24 DE22 DJ27 DK18 DO28 EE20 EG29 ES24 FI18 FK18 FO18 FR27 GB22 GE22 GI23 GL18 GR27 GT28 HN28 HR21 HU28 IE22 IL23 IQ23
 IS26 IT27 JO30 KW30 KZ20 LB28 LC32 LI21 LT20 LU20 LV21 LY25 MC27 MD24 ME22 MK19 MN20 MR27 MT31 MU30 NI28 NL18 NO15 OM23
 PK24 PL28 PS29 PT25 QA29 RO24 RS22 RU33 SA24 SC31 SD18 SE24 SI19 SK24 SM27 SO23 ST25 SV28 TL23 TN24 TR26 UA29 VA22 VG24
-XK20 YE30""".split()}
+XK20 YE30 AO25 BF28 BJ28 CF27 CG27 CI28 CM27 CV25 DZ26 GA27 GQ27 GW25 IR26 KM27 MA28 MG27 ML28 MZ25 NE28 SN28 TD27
+TG28""".split()}
 EMAIL = next(rx for kind, rx in PATTERNS if kind == "Email")
 CARD = re.compile(r"(?<![\w.-])(?:[2-6]\d{3}(?:[ -]?\d{4}){3}|3\d{3}[ -]?\d{6}[ -]?\d{5})(?![\w.-])")
 # Names that are also everyday words are matched only as written.
@@ -162,7 +163,7 @@ If nothing is left, reply {"items":[]}."""
 # there, its size and whether it is a link, and reads and writes through what was opened here. A test holds it to that.
 
 
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
 
 
 def say(text, flush=False):
@@ -405,10 +406,12 @@ def ask_claude(text, model, prompt=READ_PROMPT, my_settings=False):
 # ---------------------------------------------------------------- reading and writing files
 
 KIT = {"anonymize.py", "test_anonymize.py", "ANONYMIZE.md", "README.md", "SECURITY.md", "LICENSE", ".gitignore"}
+LEFT_BY_TOOLS = {".DS_Store", ".claude", "__pycache__", "anonymized-traces.zip"}  # a Mac, Claude Code, Python, an earlier run: not named as unread
 
 
 def find_files(target):
-    """The files to read, and everything else (named, so nothing is skipped silently)."""
+    """The files to read, and everything else (named, so nothing is skipped silently), except what a Mac, Claude Code,
+    Python or an earlier run leaves in a folder: LEFT_BY_TOOLS, which is neither read nor named."""
     ours = {os.path.realpath(d) for d in (PRIVATE, CLEANED)}
     found, skipped = ([target], []) if os.path.isfile(target) else ([], [])
     if not found:
@@ -416,7 +419,7 @@ def find_files(target):
             stop(f"cannot open {e.filename} ({e.strerror}). Fix its permissions, or move it out of the export")
         for folder, dirs, names in os.walk(target, onerror=unreadable):
             keep = sorted(d for d in dirs if os.path.realpath(os.path.join(folder, d)) not in ours
-                          and not d.startswith(".")  # ".claude", ".git": a tool's own settings, never the export
+                          and not d.startswith(".") and d != "__pycache__"  # ".claude", ".git": a tool's own settings, never the export
                           and not os.path.islink(os.path.join(folder, d)))  # a link leads outside the export
             skipped += [os.path.join(folder, d) + os.sep for d in dirs if d not in keep]
             dirs[:] = keep
@@ -426,7 +429,7 @@ def find_files(target):
     found, skipped = ([f for f in fs if os.path.dirname(os.path.realpath(f)) != here or os.path.basename(f) not in KIT]
                       for fs in (found, [d for d in skipped if os.path.realpath(d) not in ours]))
     good = [f for f in found if base_ext(f) in (".json", ".jsonl", ".ndjson", ".csv", ".tsv")]
-    return good, skipped + [f for f in found if f not in good]
+    return good, [f for f in skipped + [f for f in found if f not in good] if os.path.basename(f.rstrip(os.sep)) not in LEFT_BY_TOOLS]
 
 
 def check_text(path):
@@ -1040,6 +1043,8 @@ class Rules:
         for path, mark in zip(fields["files"], fields["marks"]):
             if file_mark(path) != mark:
                 stop(f"{path} is not the file that look read: it was changed, moved or replaced. Run look again")
+        if any(f not in fields["files"] for f in find_files(fields["export"])[0]):
+            stop("a file was added to the export after look read it. Run look again")
         if raw is None:
             stop("private/rules.json is missing; see ANONYMIZE.md, step 2")
         if not isinstance(raw, dict) or not all(isinstance(raw.get(k) or {}, dict) for k in ("hide", "also_hide")) \
@@ -1392,9 +1397,13 @@ KEYWORDS = [
                r"[^\s\"']*[^\s\"'.,;:!?)\]])(?=[.,;:!?)\]]*(?:[\s\"']|$))")]
 # A password's label with something after it, however short or long ("password: k9", "passphrase is blue sky"): a
 # value that holds one is never listed in the key, whatever the cleaner could tell apart inside it.
-LABELLED = re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|pwd|pass|pw|pin|passcode|cvv2?|cvc2?|otp|"
-                      r"secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token)[\"']?\s*(?:(?:[:=]|\bis\b|\bwas\b|"
+LABELS = (r"password|passwd|passphrase|pwd|pass|pw|pin|passcode|cvv2?|cvc2?|otp|"
+          r"secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token")
+LABELLED = re.compile(r"(?i)(?<![a-z0-9])(?:" + LABELS + r")[\"']?\s*(?:(?:[:=]|\bis\b|\bwas\b|"
                       r"\bset\s+to\b)\s*[\"']?[^\s\"']|\s[^\s\"']*\d)")  # "pw hunter22": a value with a digit, no sign
+# The word right after such a label: "my api key is maple", "secret: maple", "Authorization: Bearer maple", "pw maple".
+LABEL_WORD = re.compile(r"(?i)(?<![a-z0-9])(?:" + LABELS + r"|authorization|cookie)(?![a-z])[\"']?\s*(?:[:=]|\bis\b|\bwas\b|"
+                        r"\bset\s+to\b)?\s*[\"']?(?:(?:bearer|basic|token)\s+)?([a-z]+)(?![a-z0-9])")
 SECRET_WORDS = {"jwt", "jwe", "bearer", "password", "passwords", "passwd", "passphrase", "passcode", "passcodes", "pwd", "pw", "secret", "secrets", "cookie",
                 "cookies", "authorization", "credential", "credentials", "apikey", "apikeys", "otp", "otps", "pin", "pins", "cvv", "cvc"}
 KEY_OWNERS = {"auth", "signing", "signature", "encryption", "decryption", "webhook", "master", "subscription", "license",
@@ -1533,11 +1542,20 @@ def harmless(path, x, named):
         not isinstance(x, str) and len(v.lstrip("-")) < 4 and not path.endswith("[]")))
 
 
-def looked_for(path, v):
+def own_field_only(path, v, rules):
+    """Is v one plain word, in lower case, under a name that is only a guess ("memory_key": "history")? Such a word may
+    be no credential, and it is everywhere in the chats: it goes from its own field alone. (Not under a name with
+    "pass" in it, not "Levi": a word with a capital is often a name, and not in a field the person's rules name.)"""
+    return secret_field(path) == "guess" and not rules.hidden(path) and re.fullmatch(_WORD, v) is not None \
+        and not any("pass" in name_words(h) for h in holders(path))
+
+
+def looked_for(path, v, rules, loose=False):
     """Is a removed value also looked for elsewhere? An ordinary field's beside credentials ("status": "active" in
-    "cookies"), or a hint ("favorite color"), only when it looks like one itself."""
-    return secret_field(path) != "inside" and "hint" not in name_words(leaf_name(path)) or (
-        len(v) >= 8 and bool(re.search(r"\d", v)) and bool(re.search(r"[^\W\d_]", v)) and not PLAIN.fullmatch(v))
+    "cookies"), or a hint ("favorite color"), only when it looks like one itself; and never one plain word under a guess,
+    unless it is written in JSON inside a text (loose), where nothing can be emptied in its place."""
+    return (loose or not own_field_only(path, v, rules)) and (secret_field(path) != "inside" and "hint" not in name_words(leaf_name(path)) or (
+        len(v) >= 8 and bool(re.search(r"\d", v)) and bool(re.search(r"[^\W\d_]", v)) and not PLAIN.fullmatch(v)))
 
 
 def secret_above(path):
@@ -1562,26 +1580,28 @@ def pair_path(name):
     return child("[type=pair]", name.replace(".", "_"))
 
 
-def secrets_in(v, name, rules):
-    """The values that emptied() takes out of v, the value of a pair with this label."""
+def secrets_in(v, name, rules, elsewhere=False):
+    """The values that emptied() takes out of v, the value of a pair with this label; with elsewhere, only those that
+    are also looked for in other places."""
     taken = set()
     emptied(v, pair_path(name), rules, taken)
-    return taken
+    return {w for w in taken if not elsewhere or looked_for(pair_path(name), w, rules)}
 
 
-def pair_secrets(record, rules=None):
+def pair_secrets(record, rules=None, elsewhere=False):
     """Every credential under {"name": "Authorization", "value": ...} pairs in a record, leaves of JSON values included."""
     out = set()
 
     def visit(x):
         if isinstance(x, dict):
             for f, name in secret_pair(x).items():
-                out.update(secrets_in(x[f], name, rules or _NO_RULES))
+                out.update(secrets_in(x[f], name, rules or _NO_RULES, elsewhere))
             for v in x.values():
                 visit(v)
         elif isinstance(x, list):
             for i in named_in_list(x):  # ["X-Api-Key", "..."], ["--password", "..."]
-                out.update(secrets_in(x[i], "password", _NO_RULES))
+                out.update(w for w in secrets_in(x[i], "password", _NO_RULES) if not elsewhere
+                           or not own_field_only(pair_path(x[i - 1].strip().lstrip("-")), w, rules or _NO_RULES))
             for v in x:
                 visit(v)
         elif isinstance(x, str) and inner_json(x) is not None:
@@ -2302,6 +2322,7 @@ class Group:
         self.answers, self.held = Answers(), []  # the pieces of text streamed into it; see mend()
         self.fielded = set()  # values a rule hides by their field: a "42" there is an ID, not a count
         self.changes, self.kept = 0, {}  # what known_as() made, and how many times the values had changed by then
+        self.back, self.said = set(), set()  # words held back as ours alone (own_field_only), and words written after a label
         self.wholes = set()  # values hidden whole, in lower case: "sarah", "lang", not "status" of "Order Status Bot"
 
     def lookup(self, v):
@@ -2703,6 +2724,7 @@ def collect(record, g, rules, stand, path=""):
     def scan(text):
         for _, _, kind, value in found_in(text):
             g.add(value, kind, rules, stand, confirmed=True)
+        g.said.update(m.group(1).lower() for m in LABEL_WORD.finditer(text))
 
     def visit(x, path, loose=False):
         if isinstance(x, dict):
@@ -2716,9 +2738,9 @@ def collect(record, g, rules, stand, path=""):
                         for v in parts:
                             people[v] = g.lookup(full)
             for f, name in secret_pair(x).items():  # a password field by its label: "k9" in its conversation
-                for v in secrets_in(x[f], name, rules):
-                    if looked_for(pair_path(name), v):
-                        g.add(v, "Secret", rules, stand, field=True)
+                for v in secrets_in(x[f], name, rules, not loose):
+                    g.add(v, "Secret", rules, stand, field=True)
+                g.back.update(secrets_in(x[f], name, rules) - secrets_in(x[f], name, rules, not loose))
             for k, v in x.items():
                 p = child(here, str(k))
                 kind = field_kind(rules, p + " (key)", k) if data_key(str(k)) or p.endswith("<secret key>") else None
@@ -2728,7 +2750,11 @@ def collect(record, g, rules, stand, path=""):
                 visit(v, p, loose)
         elif isinstance(x, list):
             for i in named_in_list(x):  # ["--password", "mapleleaf"]: a secret wherever else it is written
-                g.add(str(x[i]).strip(), "Secret", rules, stand, field=True)
+                v = str(x[i]).strip()
+                if loose or not own_field_only(pair_path(x[i - 1].strip().lstrip("-")), v, rules):
+                    g.add(v, "Secret", rules, stand, field=True)
+                else:
+                    g.back.add(v)
             for v in x:
                 visit(v, path + "[]", loose)
         elif isinstance(x, str) and inner_json(x) is not None:
@@ -2744,7 +2770,9 @@ def collect(record, g, rules, stand, path=""):
             kind = field_kind(rules, path, x) or (rules.loose_hidden(path) if loose else None)
             if kind and isinstance(x, str) and holds_secret(x, path, rules):
                 kind = "Secret"  # a field hidden whole, with a password inside: removed, never kept in the key
-            if kind == "Secret" and not looked_for(path, str(x).strip()):
+            if kind == "Secret" and not looked_for(path, str(x).strip(), rules, loose):
+                if own_field_only(path, str(x).strip(), rules):
+                    g.back.add(str(x).strip())
                 kind = None  # removed where it is
             if kind == "Secret" and isinstance(x, (str, int, Num)) and str(x).strip():
                 stand.forget(str(x).strip())  # "7": too short to look for, never in the key either
@@ -3130,9 +3158,9 @@ def named_values(record, rules):
     check looks for each of them in the record's copy, whatever the run learned."""
     out = {}
 
-    out.update(dict.fromkeys(pair_secrets(record, rules), "Secret"))
+    out.update(dict.fromkeys(pair_secrets(record, rules, True), "Secret"))
     for p, v in walk(record):
-        found = [(field_kind(rules, p, v) if looked_for(p, str(v).strip()) else None, str(v))]
+        found = [(field_kind(rules, p, v) if looked_for(p, str(v).strip(), rules) else None, str(v))]
         inside = embedded_json(v)
         if inside is not None:
             found += [(field_kind(rules, q, w) or rules.loose_hidden(q), str(w)) for y in inside for q, w in walk(y, p)]
@@ -3200,6 +3228,9 @@ def learn(rules, stand):
             collect(text, g, rules, stand, field)
             if field in read and text.strip():
                 texts[key].setdefault(text, None)
+        for v in sorted(g.back & g.said):  # a held-back word that this conversation's text calls a password or key
+            stand.forget(v)
+            g.add(v, "Secret", rules, stand, confirmed=True, field=True)
     for v, t in rules.also.items():
         if without_stand_ins(v, "\0") == v:  # holds none of ours: hidden as written
             shared.add(v, t, rules, stand, confirmed=True, everywhere=True, exact=True)
@@ -3255,7 +3286,7 @@ def cmd_look(args):
                 if len(e["samples"]) >= 3:
                     continue
                 short = REMOVED if field_kind(_NO_RULES, p, v) == "Secret" or s.strip() in hidden \
-                    else drop_secrets(" ".join(s.split()))[:70]
+                    else CONTROL.sub(" ", drop_secrets(" ".join(s.split())))[:70]  # no bidi or control character
                 if short and short not in e["samples"]:
                     e["samples"].append(short)
     make_private()
@@ -3394,7 +3425,8 @@ def cmd_read(args):
     work = batches_of(groups, texts, stand, rules.never)
     todo = [w for w in {w[0]: w for w in work}.values() if not os.path.exists(private("found", w[0] + ".json"))]
     chars = sum(len(t) for _, _, t in todo)
-    say(f"{many(len(groups), 'conversation')}; {many(chars, 'character')} of chat text to read, in {many(len(todo), 'piece')}.")
+    say(f"{many(len(groups), 'conversation')}; "
+        + (f"{many(chars, 'character')} of chat text to read, in {many(len(todo), 'piece')}." if todo else "nothing new to read."))
     if args.estimate:  # nothing is written or deleted
         say(f"About {chars / 4 / 1e6:.2f} million tokens of reading, and about "
             f"{second_read_size(rules) / 4 / 1e6:.2f} million more for the second read in clean, on your own Claude "
@@ -3444,7 +3476,8 @@ def ask_all(todo, args, prompt, folder, command, what):
                      f"(ANONYMIZE.md, step 3). Only after a yes, run `{command} --by-hand`")
             except Exception as e:  # noqa: BLE001 - reported below, and `clean` refuses until it is fixed
                 failed.append(f"{jobs[job]}: {e}")
-    say(f"Read {many(done, 'piece')}." + (f" Claude reports a cost of about ${spent:.2f} at list price (included in most plans)." if done else ""))
+    if done or failed:
+        say(f"Read {many(done, 'piece')}." + (f" Claude reports a cost of about ${spent:.2f} at list price (included in most plans)." if done else ""))
     if failed:
         for why in failed[:5]:
             say(why)
@@ -3841,14 +3874,17 @@ def make_copy(args):
         stop(f"NOT READY. The second read found {many(len(flagged), 'detail')} that may be private in the cleaned copy"
              + (f", by their number in the report: {'; '.join(shown_flags[:15])}{' and more' if len(shown_flags) > 15 else ''}"
                 if shown_flags else "")
-             + (f". {nowhere} of them are not in the copy word for word: the report lists them, and that text is read again "
-                f"next time" if nowhere else "")
-             + '. The copy was deleted so it cannot be shared. For each number: if it is private, add it to also_hide as '
-             'it is ("#1": "Person"), or, for a field that is not text, hide that field whole in rules.json; if the '
-             "person says it is not private, add the number to not_private. "
-             + (f"{len(quiet)} of them look like passwords or keys{' (' + '; '.join(unseen[:15]) + ')' if unseen else ''}: they are "
-                "not shown and have no number, and will be removed the next time clean runs, wherever they appear (a short one, a number or an everyday word only in the fields where it was "
-                "found; one that is not in the copy at all is read again instead). " if quiet else "")
+             + (f". {nowhere} of them {'is' if nowhere == 1 else 'are'} not in the copy word for word: the report lists them, "
+                f"and that text is read again next time" if nowhere else "")
+             + ". The copy was deleted so it cannot be shared. "
+             + ('For each number: if it is private, add it to also_hide as it is ("#1": "Person"), or, for a field that is not '
+                "text, hide that field whole in rules.json; if the person says it is not private, add the number to "
+                "not_private. " if shown_flags else "")
+             + (f"{len(quiet)} of them {'looks like a password or key' if len(quiet) == 1 else 'look like passwords or keys'}"
+                f"{' (' + '; '.join(unseen[:15]) + ')' if unseen else ''}: {'it is' if len(quiet) == 1 else 'they are'} not shown and "
+                f"{'has' if len(quiet) == 1 else 'have'} no number, and will be removed the next time clean runs, wherever "
+                f"{'it appears' if len(quiet) == 1 else 'they appear'} (a short one, a number or an everyday word only in the fields "
+                "where it was found; one that is not in the copy at all is read again instead). " if quiet else "")
              + "Then run read and clean again. If it says NOT READY again without the list getting shorter, "
              "tell Treeval.")
     for part, target in parts:  # only a copy that passed both checks gets its real name
@@ -4384,7 +4420,7 @@ def second_read(reader, rules, args):
     if todo:
         chars, every = sum(len(t) for _, t in todo), dict(work)
         again = f"; unchanged since the last run, so not read again: {many(len(every) - len(todo), 'piece')}" if len(todo) < len(every) else ""
-        say(f"Second read: a separate Claude reads the cleaned copy once more ({chars:,} characters in "
+        say(f"Second read: {'to do' if args.by_hand else 'a separate Claude reads the cleaned copy once more'} ({chars:,} characters in "
             f"{many(len(todo), 'piece')}{again}).", flush=True)
         if args.by_hand:
             stop("the second read is not done yet. Read each file in private/tocheck/ that has no match in "
@@ -4541,8 +4577,8 @@ def conversation_view(pairs, rules, quiet=()):
         if is_chat and role not in ("system", "tool", "developer", "function") and len(before.strip()) > 1:
             if before not in seen:
                 seen.add(before)
-                who = SPEAKERS.get(role) or mask(p.rsplit(".", 1)[-1].replace("_", " ").capitalize())
-                messages.append((who, "agent" if who == "Agent" else "customer", clip(before), clip(after)))
+                who = SPEAKERS.get(role) or "Other text"  # of no known speaker: never taken for the customer
+                messages.append((who, {"Agent": "agent", "Customer": "customer"}.get(who, "other"), clip(before), clip(after)))
         elif (p, before) not in seen and len(before.strip()) > 1:
             seen.add((p, before))
             details.append((mask(p), before, after))  # a field's name can be the password too
@@ -4657,7 +4693,7 @@ def write_report(rules, groups, shown, counts, back, records, skipped, left, unm
     page = REPORT_PAGE
     page = page.replace("{{STATE}}", "warn" if left or flagged else "good")
     fill = {"{{TITLE}}": title, "{{LEDE}}": html.escape(lede), "{{LOGO}}": LOGO, "{{BARS}}": bars or
-            '<li class="quiet">Nothing was swapped.</li>', "{{COUNT}}": str(len(cards)), "{{VERSION}}": VERSION,
+            '<li class="quiet">Nothing was swapped.</li>', "{{COUNT}}": str(len(cards)), "{{CONVERSATIONS}}": many(len(cards), "conversation"), "{{VERSION}}": VERSION,
             "{{PROBLEMS}}": problems, "{{CARDS}}": "".join(cards)}
     page = re.sub(r"\{\{[A-Z]+\}\}", lambda m: fill.get(m.group(), m.group()), page)
     with new_file(private("report.html")) as f:
@@ -4706,6 +4742,7 @@ padding:12px 0;margin-top:8px;border-bottom:1px solid var(--line)}
 .chat{display:grid;gap:10px;margin-top:14px}
 .msg{max-width:82%;padding:9px 13px;border-radius:12px;background:var(--cust)}
 .msg.agent{justify-self:end;background:var(--agent)}
+.msg.other{background:none;border:1px dashed var(--muted)}
 .msg b{display:block;font-size:12px;color:var(--muted);font-weight:600}
 .msg p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 mark{border-radius:4px;padding:0 3px}
@@ -4743,7 +4780,7 @@ display:grid;place-items:center;font-weight:700;font-size:14px}
 <h2>What was swapped</h2>
 <ul class="bars">{{BARS}}</ul>
 
-<h2>Read {{COUNT}} conversations before you share</h2>
+<h2>Read {{CONVERSATIONS}} before you share</h2>
 <p class="quiet">Look for anything that could tell someone who a customer is. Found something? Tell Claude what it is, and it will hide it and run again.</p>
 <div class="toolbar">
 <div class="switch" role="group" aria-label="Which version to show"><button type="button" aria-pressed="true" data-v="after">The copy</button><button type="button" aria-pressed="false" data-v="original">Original</button></div>
@@ -4787,13 +4824,13 @@ def main():
     a.add_argument("export", help="the export: a file or a folder")
     a = sub.add_parser("read")
     a.add_argument("--estimate", action="store_true", help="only say how much there is to read")
-    a.add_argument("--by-hand", action="store_true", help="prepare the text, without calling Claude")
+    a.add_argument("--by-hand", action="store_true", help="prepare the text for the assistant to read here, without calling Claude: only after the person said yes")
     a.add_argument("--model", default="haiku")
     a.add_argument("--use-my-claude-settings", action="store_true", help=MINE)
     a.add_argument("--parallel", type=int, default=6)
     a = sub.add_parser("clean")
     a.add_argument("--skip-reading", action="store_true", help="clean without either of Claude's reads")
-    a.add_argument("--by-hand", action="store_true", help="prepare the second read, without calling Claude")
+    a.add_argument("--by-hand", action="store_true", help="prepare the second read for the assistant to do here, without calling Claude: only after the person said yes")
     a.add_argument("--model", default="sonnet", help="the second read is the last check: a stronger model than read's")
     a.add_argument("--use-my-claude-settings", action="store_true", help=MINE)
     a.add_argument("--parallel", type=int, default=6)

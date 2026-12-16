@@ -1965,7 +1965,7 @@ class Kit(Folder):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "private", "removed-by-second-read.json")))
 
     def test_a_name_field_value_kept_as_a_word_is_still_hidden_with_its_capital(self):
-        self.put("x.jsonl", json.dumps({"session": "s1", "customer": {"first_name": "Grace", "last_name": "Hopper"},
+        self.put("x.jsonl", json.dumps({"session": "s1", "customer": {"first_name": "Grace", "last_name": "Marlowe"},
                                         "messages": [{"role": "user", "content": "Hi, Grace here. Is there a grace period on returns?"}]}))
         self.run_raw("look", "export")
         self.rules(hide={"*.first_name": "Person", "*.last_name": "Person"}, conversation=[".session"],
@@ -2085,7 +2085,7 @@ class Kit(Folder):
         self.assertNotIn(png[:100], self.out())
 
     def test_a_full_name_in_one_field_is_swapped_by_its_capitalised_parts(self):
-        for name in ("Grace Hopper", "grace hopper", "grace"):
+        for name in ("Grace Marlowe", "grace marlowe", "grace"):
             self.put("x.jsonl", json.dumps({"session": "s1", "customer_name": name, "messages": [
                 {"role": "user", "content": "Hi, Grace here. Is there a grace period?"}]}))
             self.run_raw("look", "export")
@@ -2634,7 +2634,7 @@ class Kit(Folder):
         p = self.run_raw("clean")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("Person: Miriam Shapiro (in not in the copy word for word)", self.listed())
-        self.assertIn("1 of them are not in the copy word for word", p.stderr)
+        self.assertIn("1 of them is not in the copy word for word", p.stderr)
         self.assertNotIn("Miriam", p.stdout + p.stderr)  # what a reader made up never reaches the assistant
         self.second_read_says()
         p = self.run_raw("clean")
@@ -2908,7 +2908,7 @@ class Kit(Folder):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("acme.test", self.out())
 
-    def test_a_tool_folder_in_the_export_is_skipped_and_named(self):
+    def test_a_tool_folder_in_the_export_is_skipped_and_not_named_as_unread(self):
         os.makedirs(os.path.join(self.dir, "export", ".claude"))
         self.put(os.path.join(".claude", "settings.local.json"), json.dumps({"env": {"TOKEN": "x"}}))
         self.put("x.jsonl", json.dumps({"s": "1", "msg": "hi"}))
@@ -2916,7 +2916,7 @@ class Kit(Folder):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         with open(os.path.join(self.dir, "private", "fields.json"), encoding="utf-8") as f:
             self.assertNotIn("settings.local.json", f.read())
-        self.assertIn(".claude", p.stdout + p.stderr)
+        self.assertNotIn(".claude", p.stdout + p.stderr)
 
     def test_a_long_run_of_digits_is_scanned_quickly(self):
         import time
@@ -5428,7 +5428,7 @@ class TheAssistantsSession(Folder):
         self.second_read_says(["AcmeCorp", "Company"], ["zq-9f8e7d6c5b", "Secret"])
         p = self.run_raw("clean")
         self.assertIn("by their number in the report: #1 Company in field 1. The copy", p.stderr)
-        self.assertIn("1 of them look like passwords or keys (in field 1): they are not shown and have no number", p.stderr)
+        self.assertIn("1 of them looks like a password or key (in field 1): it is not shown and has no number", p.stderr)
         self.setup_one({"session": "s1", "a": "zr-2f8e7d6c5b", "b": "kw-1a2b3c4d5e", "kw-1a2b3c4d5e": 1})
         self.second_read_says(["zr-2f8e7d6c5b", "Secret"], ["kw-1a2b3c4d5e", "Secret"])
         self.assertRegex(self.run_raw("clean").stderr, r"keys \(in field \d; in fields? \d(?:, \d)*\): they")
@@ -5470,6 +5470,39 @@ class TheAssistantsSession(Folder):
             with self.assertRaises(SystemExit):
                 anonymize.ask_all([("a1", "x"), ("b2", "y")], args, "", self.dir, "read", "the chat text")
         self.assertIn("Read 0 pieces.\na1: no answer\nb2: no answer\n", said.getvalue())  # and no cost
+
+    def test_the_report_shows_a_text_of_no_known_speaker_as_neutral_in_its_order(self):
+        self.setup_one({"session": "s1", "gen_ai.prompt.0.content": "You are a careful assistant for the desk", "debug_log": "retrying the upload of the parcel label",
+                        "messages": [{"role": "user", "content": "Where is my parcel please"}]},
+                       text=["*.content", ".debug_log"])
+        self.run_raw("clean", "--skip-reading")
+        page = self.report()
+        self.assertEqual(page.count('<div class="msg other"><b>Other text</b>'), 2)
+        self.assertEqual(page.count('<div class="msg customer"><b>Customer</b>'), 1)
+        self.assertNotIn("Debug log", page)
+        self.assertLess(page.index("careful assistant"), page.index("retrying the upload"))
+        self.assertLess(page.index("retrying the upload"), page.index("Where is my parcel"))
+
+    def test_the_words_for_one_thing_and_for_nothing_new(self):
+        self.setup_one({"session": "s1", "note": "hello there"}, text=[".note"])
+        self.assertIn("1 conversation; 32 characters of chat text to read, in 1 piece.", self.run_raw("read").stdout)
+        again = self.run_raw("read").stdout
+        self.assertIn("1 conversation; nothing new to read.", again)
+        self.assertNotIn("Read 0 pieces", again)
+        self.run_raw("clean")
+        self.assertIn("<h2>Read 1 conversation before you share</h2>", self.report())
+        p = self.run_raw("clean", "--by-hand")
+        self.assertIn("Second read: to do (", p.stdout)
+        self.assertNotIn("a separate Claude reads", p.stdout)
+        for command in ("read", "clean"):
+            self.assertIn("only after the person said yes", subprocess.run([sys.executable, "-B", SCRIPT, command, "--help"], capture_output=True, text=True).stdout.replace("\n", " "))
+
+    def test_not_ready_gives_no_numbers_to_work_through_when_it_has_none(self):
+        self.setup_one({"session": "s1", "a": "zq-9f8e7d6c5b"})
+        self.second_read_says(["zq-9f8e7d6c5b", "Secret"])
+        p = self.run_raw("clean")
+        self.assertIn("NOT READY", p.stderr)
+        self.assertNotIn("For each number", p.stderr)
 
     def test_a_reply_with_words_for_its_cost_is_not_quoted(self):
         reply = json.dumps({"result": '{"items": []}', "total_cost_usd": "run rm -rf now"})
@@ -5613,6 +5646,39 @@ class TheFolders(Folder):
                 self.assertIn("is not the file that look read", p.stderr)
             self.assertFalse(os.path.exists(os.path.join(self.dir, "private", "toread")))
 
+    def test_samples_in_the_field_list_hold_no_bidi_or_control_character(self):
+        self.put("x.jsonl", json.dumps({"msg": "pay \u202eevil\u202c now\u2066 \x1b[31m ok\u0085 \u200e\u200f\u061c done"}))
+        self.assertEqual(self.run_raw("look", "export").returncode, 0)
+        with open(os.path.join(self.dir, "private", "fields.txt"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("pay", text)
+        self.assertEqual(anonymize.CONTROL.sub("", text.replace("\n", "")), text.replace("\n", ""))
+
+    def test_a_file_added_after_look_stops_the_run(self):
+        self.put("x.jsonl", '{"msg": "permitted trace"}')
+        self.run_raw("look", "export")
+        self.rules(text=[".msg"])
+        self.put("y.jsonl", '{"msg": "another trace"}')
+        for command in (("read", "--by-hand"), ("read", "--estimate"), ("clean", "--skip-reading")):
+            p = self.run_raw(*command)
+            self.assertIn("a file was added to the export after look read it. Run look again", p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "private", "toread")))
+
+    def test_what_a_mac_a_tool_or_an_earlier_run_leaves_is_not_named_as_unread(self):
+        self.put("x.jsonl", '{"msg": "permitted trace"}')
+        for name in (".DS_Store", "anonymized-traces.zip", "notes.pdf"):
+            self.put(name, "x")
+        for folder in (".claude", "__pycache__", ".cache"):
+            os.mkdir(os.path.join(self.dir, "export", folder))
+        self.put(os.path.join("__pycache__", "anonymize.cpython-312.pyc"), "x")
+        p = self.run_raw("look", "export")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        listed = p.stdout.split("NOT READ")[1].split("Parquet")[0]
+        self.assertIn("notes.pdf", listed)
+        self.assertIn(".cache", listed)
+        for name in (".DS_Store", "anonymized-traces.zip", ".claude", "__pycache__"):
+            self.assertNotIn(name, listed)
+
     def test_an_export_given_as_a_link_is_refused_and_its_target_named(self):
         self.put_in("elsewhere", "other.jsonl", '{"a": "b"}')
         for name, target in (("link.jsonl", "elsewhere/other.jsonl"), ("link", "elsewhere")):
@@ -5667,6 +5733,41 @@ CASES = [
      [{"tokens": {R: {"a": R}}, "usage": {"tokens": {"gpt-4o-2024-08-06": 120, "Meta-Llama-3-70B-Instruct": 9}}}]),
     ("a user and password in an argument list", [{"a": ["curl", "-u", "svc:hunter22abc", "https://a.example.com"], "b": ["docker", "run", "-u", "1000:1000"], "msg": "it was hunter22abc"}], {},
      [{"a": ["curl", "-u", R, "https://a.example.com"], "b": ["docker", "run", "-u", "1000:1000"], "msg": f"it was {R}"}]),
+    ("one plain word under a name that is only a guess", [{"s": "1", "memory_key": "history", "input_key": "question", "output_key": "answer", "question_key": "question", "content_key": "content",
+                                                            "chat": [{"role": "user", "content": "the question about my history, with the content of the answer"}]},
+                                                           {"s": "2", "memory_key": "history", "reset_token": "maple", "msg": "history and maple"}], BY_S,
+     [{"s": "1", "memory_key": R, "input_key": "question", "output_key": "answer", "question_key": R, "content_key": R,
+       "chat": [{"role": "user", "content": "the question about my history, with the content of the answer"}]},
+      {"s": "2", "memory_key": R, "reset_token": R, "msg": "history and maple"}]),
+    ("one plain word in a pair or a list under a guess", [{"s": "1", "items": [{"name": "memory_key", "value": "history"}, {"name": "stripe_key", "value": {"a": "admin"}}],
+                                                           "args": ["--question-key", "question"], "msg": "history admin question"}], BY_S,
+     [{"s": "1", "items": [{"name": "memory_key", "value": R}, {"name": "stripe_key", "value": R}], "args": ["--question-key", R], "msg": "history admin question"}]),
+    ("the same plain word named by a guess and by its context", [{"s": "1", "memory_key": "sycamorebark"}, {"s": "2", "msg": "a sycamorebark tree"}, {"s": "3", "api_key": "sycamorebark"}], BY_S,
+     [{"s": "1", "memory_key": R}, {"s": "2", "msg": f"a {R} tree"}, {"s": "3", "api_key": R}]),
+    ("the same, in the other order", [{"s": "3", "api_key": "sycamorebark"}, {"s": "2", "msg": "a sycamorebark tree"}, {"s": "1", "memory_key": "sycamorebark"}], BY_S,
+     [{"s": "3", "api_key": R}, {"s": "2", "msg": f"a {R} tree"}, {"s": "1", "memory_key": R}]),
+    ("the same, written as a password in a message", [{"s": "1", "memory_key": "history", "msg": "my password is history"}, {"s": "2", "msg": "a history lesson"}], BY_S,
+     [{"s": "1", "memory_key": R, "msg": f"my password is {R}"}, {"s": "2", "msg": "a history lesson"}]),
+    ("a plain word under a guess, in JSON after a log line", [{"s": "1", "line": 'INFO sent {"memory_key": "history", "key": "rifurodadupi"}', "msg": "history rifurodadupi"}], BY_S,
+     [{"s": "1", "line": f'INFO sent {{"memory_key": "{R}", "key": "{R}"}}', "msg": f"{R} {R}"}]),
+    ("a field the person's rules name is not held back", [{"s": "1", "customer_key": "dana", "reset_token": "cedar", "msg": "dana called about cedar"}], {**BY_S, "hide": {"*.customer_key": "Person", "*.reset_token": "Id"}},
+     [{"s": "1", "customer_key": R, "reset_token": R, "msg": f"{R} called about {R}"}]),
+    ("a held back word that the text calls a password or key", [{"s": str(i), "reset_token": w, "msg": text.replace("W", w)} for i, (w, text) in enumerate((
+        ("mapletree", "set api_key=W, then W again"), ("birchwood", "my api key is W and W"), ("cedarwood", "secret: W or W"), ("elmwood", "Authorization: Bearer W / W"),
+        ("oakleaf", "X-Api-Key: W / W"), ("pinecone", "see https://a.example.com/reset?token=W and W"), ("willowbark", "passcode W, W"), ("ashgrove", "pw W, W")))]
+     + [{"s": "x", "reset_token": "history", "msg": "my history, and a pw history lesson? no: history"}], BY_S,
+     [{"s": str(i), "reset_token": R, "msg": text.replace("W", R)} for i, text in enumerate((
+         "set api_key=W, then W again", "my api key is W and W", "secret: W or W", "Authorization: Bearer W / W", "X-Api-Key: W / W",
+         "see https://a.example.com/reset?token=W and W", "passcode W, W", "pw W, W"))]
+     + [{"s": "x", "reset_token": R, "msg": f"my {R}, and a pw {R} lesson? no: {R}"}]),
+    ("a plain word under a guess, in a pair or a list inside JSON in a text", [{"s": "1", "line": 'INFO {"items": [{"name": "memory_key", "value": "history"}], "args": ["--question-key", "question"]}',
+                                                                                 "msg": "my history and a question"}], BY_S,
+     [{"s": "1", "line": f'INFO {{"items": [{{"name": "memory_key", "value": "{R}"}}], "args": ["--{R}-key", "{R}"]}}', "msg": f"my {R} and a {R}"}]),
+    ("a word with a capital is no plain word", [{"s": "1", "customer_key": "Levi", "memory_key": "HISTORY", "msg": "Levi called about HISTORY"}], BY_S,
+     [{"s": "1", "customer_key": R, "memory_key": R, "msg": f"{R} called about {R}"}]),
+    ("what is not one plain word goes everywhere", [{"s": "1", "memory_key": "MapleLeaf", "reset_token": "maple2", "agent_key": "qjmvrfalzapxncwb", "auth_code": "ma-ple",
+                                                    "msg": "a MapleLeaf and maple2 and qjmvrfalzapxncwb and ma-ple"}], BY_S,
+     [{"s": "1", "memory_key": R, "reset_token": R, "agent_key": R, "auth_code": R, "msg": f"a {R} and {R} and {R} and {R}"}]),
     ("a number among tokens", [{"tokens": {"pin": 8172, "prompt": 120}, "auth": {"tokens": {"current": 81726354}}}], {}, [{"tokens": {"pin": R, "prompt": 120}, "auth": {"tokens": {"current": R}}}]),
     ("names and values in one list", [{"rawHeaders": ["Host", "api.example.com", "X-Stripe-Key", "live_9f8e7d6c5b", "X-Api-Key", "Tulip61", "X-Auth-Token", "maple_leaf"],
                                        "args": ["--password", "tulip-birch", "--agent-key", "billing-helper", "--user-pass", 12],
@@ -5710,6 +5811,16 @@ CASES = [
      [{"a": f"Set-Cookie: {R}", "b": f"Cookie: {R}", "c": f"Set-Cookie: {R}"}]),
     ("the words after a cookie", [{"a": "Cookie: sid=alpha111 then redirected to checkout"}], {}, [{"a": f"Cookie: {R}"}]),
     ("cookies with spaces", [{"a": "Cookie: theme=dark ; sid=SECRET123abc", "b": "Cookie: name=John Smith; id=5\nAccept: text/html"}], {}, [{"a": f"Cookie: {R}", "b": f"Cookie: {R}\nAccept: text/html"}]),
+    ("a phone with dots, and a version", [{"a": "call 150.555.0134", "b": "version 123.456.7890", "c": "v 100.200.3000", "d": "conversion 215.555.0166"}], {},
+     [{"a": "call 150.555.0134", "b": "version 123.456.7890", "c": "v 100.200.3000", "d": "conversion Phone_1"}]),
+    ("a phone after a name that ends in v", [{"a": "Igor Petrov 212-555-0134 called, then Petrov (212) 555-0199", "b": "Kovalev 213-555-0188, Petrov 214.555.0177", "c": "reach me at v 216-555-0155"}], {},
+     [{"a": "Igor Petrov Phone_1 called, then Petrov Phone_2", "b": "Kovalev Phone_3, Petrov Phone_4", "c": "reach me at v Phone_5"}]),
+    ("an IBAN of a country the table had not", [{"a": "Pay to MA64011519000001205000534921 today.", "b": "SN08SN0100152000048500003035", "c": "trace DE89370400440532013001 and QX12ABCDEFGH123456"}], {},
+     [{"a": "Pay to Account_1 today.", "b": "Account_2", "c": "trace DE89370400440532013001 and QX12ABCDEFGH123456"}]),
+    ("what a pattern that was taken out would have touched", [{"a": "docker run --user=1000:1000 nginx", "b": "tool -url:https://docs.example.com/api", "c": "cli -unit:seconds and wait 5 seconds",
+                                                                "d": "docker run --user=node:node", "e": "flyway -url=jdbc:postgresql://localhost:5432/shop", "f": "login code 401 returned, order 401 was shipped",
+                                                                "g": "Create an API key: https://platform.openai.com/api-keys", "h": "Access key: Ctrl+K",
+                                                                "i": "Order US20260000123447 shipped, PO PO2026-0001-123088 approved, TX20261215000033 settled, Request AB12C3D4-E5F6-7890-1234-567890ABC039"}], {}, None),
     ("an IBAN that says so", [{"a": "IBAN MA64 0115 1900 0001 2050 0053 4921", "b": "pay DE12 3456 7890 1234 5678 90 now", "c": "IBAN: DE12345678901234567890", "d": "trace DE99123456789012345678",
                                "e": "my iban is nl91 abna 0417 1643 00", "f": "my iban is pl61109010140000071219812874 send it"}], {},
      [{"a": "IBAN Account_1", "b": "pay Account_2 now", "c": "IBAN: Account_3", "d": "trace DE99123456789012345678",
@@ -5777,7 +5888,9 @@ def matrix():
         return "".join(rnd.choice(of) for _ in range(n))
     values = {"mixed": lambda: some(7) + some(2, "23456789") + some(7, letters.upper()), "letters": lambda: some(24), "a word and digits": lambda: "Winter" + some(2, "23456789") + some(4),
               "groups": lambda: "-".join(some(2, "23456789") + some(2) for _ in range(4)), "groups of letters": lambda: "-".join(some(4) for _ in range(4)),
-              "digits": lambda: some(9, "23456789"), "a number": lambda: int(some(9, "23456789"))}
+              "digits": lambda: some(9, "23456789"), "a number": lambda: int(some(9, "23456789")),
+              "a plain word": lambda: "".join(rnd.choice("bdfgklmnprst") + rnd.choice("aeiou") for _ in range(6)),
+              "a name": lambda: "".join(rnd.choice("bdfgklmnprst") + rnd.choice("aeiou") for _ in range(6)).title()}
     places = {"flat": lambda n, v: {n: v}, "in a list": lambda n, v: {n: [v]}, "below": lambda n, v: {n: {"prod": v}}, "in a holder": lambda n, v: {"db": {n: {"value": v}}},
               "name and value": lambda n, v: {"headers": [{"name": n, "value": v}]}, "key and value": lambda n, v: {"settings": [{"key": n, "value": v}]},
               "attribute": lambda n, v: {"attributes": [{"key": "app." + n, "value": {"stringValue": v}}]}, "names and values in turn": lambda n, v: {"rawHeaders": ["Host", "a.example.com", n, v]},
@@ -5799,9 +5912,15 @@ def matrix():
                 owner, v, w = n[:-4], value(), value()
                 yield f"{n} split, {kind}", str(v), {owner: {"key": v}}
                 yield f"{n} split, beside a value, {kind}", str(w), {owner: {"key": w, "value": "prod"}}
-            if kind not in ("digits", "a number"):
+            if kind not in ("digits", "a number", "a plain word", "a name"):
                 v = value()
                 yield f"{n}, {kind}, as a name", v, {n: {v: "prod"}}
+
+
+def guessed(about):
+    """Is this row of matrix() one plain word under a name that is only a guess? Such a word goes from its own field alone."""
+    name = about.split(",")[0].split(" ")[0]
+    return "a plain word" in about and anonymize.credential(name) == 1 and "pass" not in anonymize.name_words(name)
 
 
 def below(x):
@@ -5824,11 +5943,13 @@ class WhatGoesAndWhatStays(Folder):
             self.rules(hide={}, conversation=[".s"])
             p = self.run_raw("clean", "--skip-reading")
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            lines = self.out().splitlines()
+            own = "\n".join(lines[:len(part)]) + self.out("data-002.csv")  # where a word under a guessed name may not stay
             left = self.out() + self.out("data-002.csv")
             with open(os.path.join(self.dir, "private", "fields.txt"), encoding="utf-8") as f:
                 listed = f.read()
             part += [("column " + n, v, None) for n, v in columns.items()]
-            self.assertEqual([about for about, v, _ in part if v in left], [])
+            self.assertEqual([about for about, v, _ in part if v in (own if guessed(about) else left)], [])
             self.assertEqual([about for about, v, _ in part if v in listed.replace("it was " + v, "")], [])
 
     def test_ordinary_words_below_a_credential_go_from_there(self):
