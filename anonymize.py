@@ -41,7 +41,7 @@ import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
@@ -4608,7 +4608,7 @@ LABELS = {"Person": "People", "Email": "Emails", "Phone": "Phone numbers", "Addr
           "Company": "Organisations", "Account": "Accounts and cards", "User": "Usernames", "Id": "ID numbers",
           "Date": "Dates", "Secret": "Passwords and keys"}
 SPEAKERS = {"user": "Customer", "human": "Customer", "assistant": "Agent", "ai": "Agent"}
-LOGO = ('<svg viewBox="0 0 46 46" width="26" height="26" aria-hidden="true"><g fill="none" stroke="currentColor" '
+LOGO = ('<svg viewBox="0 0 46 46" width="32" height="32" aria-hidden="true"><g fill="none" stroke="currentColor" '
         'stroke-width="2.6" stroke-linecap="round"><path d="M6 24h12c6 0 8-2 10.5-6 2.3-3.8 5.5-6 12-6"/>'
         '<path d="M18 24c6 0 8 2 10.5 6 2.3 3.8 5.5 6 12 6"/></g><g fill="currentColor"><circle cx="6" cy="24" r="3.2"/>'
         '<circle cx="40.5" cy="12" r="3.2"/><circle cx="40.5" cy="36" r="3.2"/></g></svg>')
@@ -4781,20 +4781,27 @@ REPORT_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Your check of the copy</title>
 <style>
-:root{color-scheme:light dark;--paper:#f7f9f8;--card:#fff;--ink:#17201b;--muted:#5d6a63;--line:#e1e7e3;--green:#0a6b47;
---tag:#d9efe3;--tagink:#08492f;--orig:#ffe9c2;--origink:#6b3d00;--cust:#eef2f0;--agent:#e4f1ea;--warn:#9a4d00;--warnbg:#fff3df}
-@media (prefers-color-scheme:dark){:root{--paper:#0e1411;--card:#141c18;--ink:#e5ece8;--muted:#98a69e;--line:#25302a;
---green:#5cc79a;--tag:#1b3f2e;--tagink:#c4f0da;--orig:#4a3410;--origink:#ffe0a8;--cust:#1a2420;--agent:#18312a;--warn:#ffb866;--warnbg:#33240f}}
+:root{color-scheme:light dark;--paper:#fafaf7;--card:#fff;--ink:#181d1a;--muted:#68716b;--line:#e5e7e0;--green:#0a6b47;
+--tag:#d9efe3;--tagink:#08492f;--orig:#ffe9c2;--origink:#6b3d00;--cust:#f3f4ef;--agent:#eef6f2;--warn:#9a4d00;--warnbg:#fff3df}
+@media (prefers-color-scheme:dark){:root{--paper:#10150f;--card:#171d16;--ink:#e9efe9;--muted:#8fa396;--line:#28322a;
+--green:#37c983;--tag:#1b3f2e;--tagink:#c4f0da;--orig:#4a3410;--origink:#ffe0a8;--cust:#1a2420;--agent:#18312a;--warn:#ffb866;--warnbg:#33240f}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:920px;margin:0 auto;padding:28px max(5vw,16px) 64px}
-.brand{display:flex;align-items:center;gap:9px;color:var(--green);font-weight:650;letter-spacing:-.01em}
+main{max-width:860px;margin:0 auto;padding:28px max(20px,env(safe-area-inset-left)) 64px}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px}
+.brand{display:flex;align-items:center;gap:9px;color:var(--green);font-size:24px;line-height:1;font-weight:700;letter-spacing:-.02em}
 .brand span{color:var(--ink)}
-h1{font-size:clamp(30px,5vw,44px);line-height:1.08;letter-spacing:-.025em;margin:36px 0 12px;font-weight:700}
+.path{counter-reset:p;display:flex;flex-wrap:wrap;gap:6px 18px;list-style:none;margin:0;padding:0;font-size:14px;color:var(--muted)}
+.path li{counter-increment:p;display:flex;align-items:center;gap:7px}
+.path li::before{content:counter(p);flex:none;width:22px;height:22px;border:1px solid currentColor;border-radius:50%;display:grid;place-items:center;
+font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.path li.here{color:var(--ink);font-weight:600}
+.path li.here::before{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+h1{font-size:clamp(26px,4vw,34px);line-height:1.15;letter-spacing:-.025em;margin:36px 0 12px;font-weight:700}
 .warn h1{color:var(--warn)}
-.lede{font-size:18px;max-width:62ch;color:var(--muted);margin:0}
+.lede{font-size:16px;max-width:68ch;color:var(--muted);margin:0}
 .lede strong{color:var(--ink)}
-h2{font-size:21px;letter-spacing:-.01em;margin:48px 0 6px}
+h2{font-size:19px;letter-spacing:-.015em;margin:44px 0 6px}
 .quiet{color:var(--muted);font-size:14px}
 .bars{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:9px}
 .bars li{display:grid;grid-template-columns:170px minmax(0,1fr) 230px;gap:14px;align-items:center;font-size:14px}
@@ -4811,7 +4818,7 @@ padding:12px 0;margin-top:8px;border-bottom:1px solid var(--line)}
 .switch button:focus-visible,.ok input:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .progress{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
 .progress.done{color:var(--green);font-weight:600}
-.conv{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-top:18px;padding:18px 20px}
+.conv{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:18px;padding:18px 20px}
 .conv.checked{border-color:var(--green)}
 .conv header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px}
 .conv h3{margin:0;font-size:17px}
@@ -4834,11 +4841,8 @@ table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}
 td,th{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 th{font-weight:600;color:var(--muted)}
 td:first-child,th:first-child{width:38%;color:var(--muted);font-size:13px}
-.next{counter-reset:s;list-style:none;padding:0;display:grid;gap:14px;margin:16px 0 0}
+ul.next{list-style:none;padding:0;display:grid;gap:14px;margin:16px 0 0}
 body.warn .next{display:none}
-.next li{counter-increment:s;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px}
-.next li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--green);color:var(--paper);
-display:grid;place-items:center;font-weight:700;font-size:14px}
 .next b{display:block}
 .scroll{overflow-x:auto}
 .leak{color:var(--warn);font-weight:600}
@@ -4849,7 +4853,8 @@ display:grid;place-items:center;font-weight:700;font-size:14px}
 .bar{grid-column:1/-1;order:3}.n{font-size:13px}.msg{max-width:94%}.conv{padding:14px}.ok{margin-left:0;width:100%}}
 </style></head>
 <body class="{{STATE}}"><main>
-<div class="brand">{{LOGO}}<span>treeval</span></div>
+<div class="top"><div class="brand">{{LOGO}}<span>treeval</span></div>
+<nav aria-label="Where you are"><ol class="path"><li>Clean</li><li class="here" aria-current="step">Check</li><li>Upload</li></ol></nav></div>
 <h1>{{TITLE}}</h1>
 <p class="lede">{{LEDE}}</p>
 {{PROBLEMS}}
@@ -4866,11 +4871,11 @@ display:grid;place-items:center;font-weight:700;font-size:14px}
 {{CARDS}}
 
 <h2 class="next">When it all looks right</h2>
-<ol class="next">
+<ul class="next">
 <li><div><b>Tell Claude</b>It zips the copy for you, and nothing else.</div></li>
 <li><div><b>Upload the zip</b>Use the private link Treeval sent you.</div></li>
 <li><div><b>Keep the private folder to yourself</b>It is the only way to know who a stand-in like Person_17 is. Delete it when you no longer need it.</div></li>
-</ol>
+</ul>
 <p class="note">The copy is pseudonymized, not anonymous: order numbers, dates, places and what people wrote are still in it, so treat it as confidential. This page also shows your original data. Please don't send it to anyone.</p>
 <p class="quiet">Made with anonymize.py {{VERSION}}</p>
 </main>
