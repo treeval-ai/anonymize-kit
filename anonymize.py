@@ -41,13 +41,19 @@ import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
 
 # A web token: signed, three parts ("eyJ....eyJ....x9Yz"), or encrypted, five, of which the second can be empty.
 JWT = re.compile(r"\beyJ[\w-]{8,}(?:\.[\w-]*\.[\w-]{8,}\.[\w-]+\.[\w-]+|\.[\w-]{8,}\.[\w-]{5,})")
+# A date after a "+", as on a line that a change adds, is no phone: "+2024-12-16 10:30", "+16-12-2024", "+20241216"; but an
+# Egyptian mobile is: "+2010-12-30-5678".
+NO_DATE = r"(?:(?=\+201[0125](?:[ -]?\d){8}(?!\d))|(?!\+(?:19|20)\d\d-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01])(?!\d)|(?!-?\d| \d{3}[ -]\d{2,3}(?!\d))))" \
+          r"(?!\+(?:19|20)\d\d( ?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d))" \
+          r"(?!\+(?:0[1-9]|[12]\d|3[01])([./-])(?:0[1-9]|1[0-2])\2(?:19|20)\d\d(?![.-]?\d|[ \xa0 ]{1,2}(?:\d{3}|\d\d[ \xa0 -]{1,2}\d\d)))" \
+          r"(?!\+(?:0[1-9]|1[0-2])([./-])(?:0[1-9]|[12]\d|3[01])\3(?:19|20)\d\d(?![.-]?\d|[ \xa0 ]{1,2}(?:\d{3}|\d\d[ \xa0 -]{1,2}\d\d))))"
 # Always swapped, wherever they appear.
 PATTERNS = [
     ("Secret", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S)),
@@ -70,29 +76,50 @@ PATTERNS = [
     ("Email", re.compile(r"(?<![\w.+-])[\w.+-]+(?:['’][\w.+-]+)*@[\w-]+(?:\.[\w-]+)*"
                          r"\.(?!(?i:png|jpe?g|gif|webp|svg|avif|ico|bmp)\b)[A-Za-z]{2,}")),  # never "logo@2x.png"
     ("Phone", re.compile(r"(?<![\w.])(?<!\bversion )(?!1\d\d\.\d{3}\.)(?:\+?\d{1,3}[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\w)")),
-    ("Phone", re.compile(r"(?<!\w)\+\d{1,3}(?:[ -]?\(?\d{2,4}\)?){2,5}(?!\w)")),
+    ("Phone", re.compile(r"(?<!\w)" + NO_DATE + r"\+\d{1,3}(?:[ -]?\(?\d{2,4}\)?){2,5}(?!\w)")),
     ("Id", re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")),
     # Phones as written at home, with the 0: "07700 900123", "020 7946 0958", "030 1234567", "050-1234567"; 10 to 12
     # digits, or 9 for a short area code ("03-1234567"), so never a date or a postcode ("02139-4307")
-    ("Phone", re.compile(r"(?<![\w.,/:+-])\(?(?=0(?:\D?\D?\d){9,11}(?!\D?\d))0[1-9]\d{0,3}\)?[ /-]\d{3,8}(?:[ -]\d{2,4}){0,2}(?![\w/:-]|[.,]\d)")),
+    ("Phone", re.compile(r"(?<![\w.,/:+-])\(?(?=0(?:\D{0,2}\d){9,11}(?!\D?\d))0[1-9]\d{0,3}\)?[ /-]\d{3,8}(?:[ -]\d{2,4}| \d{5}){0,2}(?![\w/:-]|[.,]\d)")),
     ("Phone", re.compile(r"(?<![\w.,/:+-])0[2-489][ -]\d{7}(?![\w/:-]|[.,]\d)")),
-    # More ways to group one, each exactly as written, so that amounts, dates, versions and addresses of computers stay.
-    # In pairs, with one sign throughout, and not part of a longer row or of bytes: "01 23 45 67 89", "01.23.45.67.89",
-    # "+33 01 23 45 67 89"; "0470/12.34.56"
-    ("Phone", re.compile(r"(?<![\w+-])(?<!\d[ \xa0 :.,])(?<!\b\d[a-fA-F][ \xa0 ])(?<!\b[0-9a-fA-F]{2}[ \xa0 ][a-fA-F]{2}[ \xa0 ])(?<!\b[Vv]ersion )(?:(?:\+|00)[1-9]\d{0,2}[ \xa0 ])?"
-                         r"(?:0[1-9]([ \xa0 .-])\d\d(?:\1\d\d){3}|04\d\d[ \xa0 /.]\d\d([ \xa0 .])\d\d\2\d\d)"
-                         r"(?!\w|[:.,]\d|-[0-9a-fA-F]|[ \xa0 ](?:\d[0-9a-fA-F]|[a-fA-F]\d|[a-fA-F]{2}[ \xa0 ][0-9a-fA-F]{2})\b)")),
-    # An area with its 0, and dots: "030.1234567", "020.7946.0958", "+39 011.1234567"
-    ("Phone", re.compile(r"(?<![\w/+-])(?<!\d[ \xa0 :.,])(?<!\b[Vv]ersion )(?:(?:\+|00)[1-9]\d{0,2}[ \xa0 ])?"
-                         r"(?:0[1-9]\d\.\d{7,8}|0[1-9]\d{2,3}\.\d{6,8}|0[1-9]\d{1,3}\.\d{3,4}\.\d{4})(?!\w|[:.,/-]\d|[ \xa0 ]\d)")),
-    # From abroad, with dots: "+33.1.23.45.67.89", "+44.20.7946.0958", "+33.612.345.678", "+49.30.1234567"
-    ("Phone", re.compile(r"(?<![\w+])\+[1-9]\d{0,2}(?:\.\d(?:\.\d\d){4}|\.\d{2,5}\.\d{3,4}\.\d{4}|\.[3-9]\d\d\.(?!000)\d{3}\.\d{3}"
-                         r"|\.[1-9]\d{1,4}\.\d{6,8})(?!\w|[:.,/-]\d)")),
-    # From abroad, with an area of one digit or a 0 in brackets: "+33 1 23 45 67 89", "+46 8 123 456 78", "+44 (0)20 7946 0958"
-    ("Phone", re.compile(r"(?<![\w+])(?=\+(?:[ \xa0 ()-]{0,3}\d){8,15}(?![ \xa0 -]{0,2}\d))\+[1-9]\d{0,2}"
-                         r"(?:(?:[ \xa0 ]{0,2}|-)\(0\)(?:[ \xa0 ]{0,2}|-)[1-9]\d{0,4}|(?:[ \xa0 ]{1,2}|-)\(?[1-9]\d{0,4}\)?)"
-                         r"(?:(?:[ \xa0 ]{1,2}|-)\d{2,8}){1,6}(?![ \xa0 -]{0,2}\d|\w|[:.,]\d)")),
 ]
+
+
+def shape(rx):
+    """One exact way to write a phone number: "~" is any kind of space, "@" the country codes."""
+    return re.compile(rx.replace("~", " \xa0 ").replace("@", r"(?:1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]"
+                                                                r"|2[1-69]\d|3[578]\d|42\d|5[09]\d|6[789]\d|8[0578]\d|9[679]\d)"))
+
+
+# More ways to group a phone number, each exactly as people write it, so that amounts, dates, versions and addresses of
+# computers stay. What reads both ways goes: "pages 01 02 03 04 05", "09-12-24-10-30".
+MORE_PHONES = [
+    # In pairs, with one sign throughout, not in a longer row or among bytes: "01 23 45 67 89", "01.23.45.67.89", "+33 01 23 45
+    # 67 89", "(01) 23 45 67 89", also before a house number; and Belgian ones: "0470/12.34.56"
+    shape(r"(?<![\w+-])(?<!\d[~:.,])(?<!\b\d[a-fA-F][~])(?<!\b[0-9a-fA-F]{2}[~][a-fA-F]{2}[~])(?<!\b[Vv]ersion )(?<!\b[Vv]ersion: )"
+          r"(?!(?<=\b[Rr]elease )\d+\.\d)(?:(?:\+|00)[1-9]\d{0,2}[~]{1,2})?(?:(?:0[1-9]|\(0[1-9]\)|\(0\)[~]?[1-9])([~.-])\d\d(?:\1\d\d){3}|04(?!0\d|10)\d\d[~/.]\d\d([~.])\d\d\2\d\d)"
+          r"(?!\w|[:.,]\d|-[0-9a-fA-F]|[~](?:[1-9]\d\b(?![~](?i:bis|ter|rue|av|avenue|bd|boulevard|place|quai|cours|route|all[ée]e|chemin|impasse|square)\b)|(?:0\d|\d[a-fA-F]|[a-fA-F]\d)\b|[a-fA-F]{2}[~][0-9a-fA-F]{2}\b))"),
+    # An area with its 0, then dots or a slash: "030.1234567", "020.7946.0958", "044.668.18.00", "+39 011.1234567", "02/123.45.67"
+    shape(r"(?<![\w/+-])(?<!\d[~:.,])(?<!\b[Vv]ersion )(?<!\b[Vv]ersion: )(?!(?<=\b[Rr]elease )\d+\.\d)(?:(?:\+|00)[1-9]\d{0,2}[~]{1,2})?"
+          r"(?:0[1-9]\d\.\d{7,8}|0[1-9]\d{2,3}\.\d{6,8}|0[1-9]\d{1,3}\.\d{3,4}\.\d{4}|0[1-9]\d\.[3-9]\d\d\.\d\d\.\d\d|0[1-9][~/]\d{3}([~.])\d\d\1\d\d)"
+          r"(?!\w|[:.,-]\d|[~]\d)"),
+    # From abroad, with dots: "+33.1.23.45.67.89", "+33 1.23.45.67.89", "+44.20.7946.0958", "+33.612.345.678", "+49.30.1234567",
+    # "+32 470.12.34.56", "+41.44.668.18.00"
+    shape(r"(?<![\w+])\+(?:@[~.]\d(?:\.\d\d){4}|[1-9]\d{0,2}\.\d{2,5}\.\d{3,4}\.\d{4}|(?!\d\.|20\.)@\.[3-9]\d\d\.(?!000)\d{3}\.\d{3}"
+          r"|@\.[1-9]\d{1,4}\.\d{6,8}|@[~.](?:[3-9]\d\d\.\d\d|\d\d\.[3-9]\d\d)\.\d\d\.\d\d)(?!\w|[:.,-]\d)"),
+    # From abroad, with an area of one digit, a 0 in brackets or a slash: "+33 1 23 45 67 89", "+46 8 123 456 78",
+    # "+44 (0)20 7946 0958", "+33 (0)612345678", "+49 (0)30/1234567", "+49 30 / 1234567", "+38 (0)44 490-00-00"
+    shape(r"(?<![\w+])" + NO_DATE + r"(?!\+1?\d[~]\d+[~]?/|\+\d+[~]\d+[~]?/[~]?\d+[~]?000(?!\d))(?=\+(?:[~()/-]{0,3}\d){8,15}(?![~-]{0,2}\d))(?=\+(?:[~()-]{0,3}\d){8}|\+[\d~()-]+/[~]?\d{3})\+[1-9]\d{0,2}(?:(?:[~]{0,2}|-)\(0\)(?:[~]{0,2}|-)"
+          r"(?:[1-9]\d{7,10}(?:(?:[~]{1,2}|-)\d{2,8}){0,6}|\(?[1-9]\d{0,4}\)?X)|(?:[~]{1,2}|-)\(?[1-9]\d{0,4}\)?X)(?![~-]{0,2}\d|\w|[:.,]\d)"
+          .replace("X", r"(?:(?:(?:[~]{1,2}|-)\d{2,8}){1,6}|(?:/\d{5,8}|[~]?/[~]?(?:\d{6,8}|\d{3}[~-]\d{2,4}(?:[~-]\d\d)?))(?:[~-]\d{1,4})?)")),
+    # From abroad, with 00: "0033 1 23 45 67 89", "0049 30 1234567-12", "0044 7700 900123", "0032 2 123 45 67", also before one
+    # with a house number; never only a part of a longer row, nor a number in fours ("0045 1234 5678")
+    shape(r"(?<![\w+-])(?<!\d[~:.,/])(?=00(?:[~()/]{0,3}\d){10,15}(?:-\d{1,4})?(?![~.-]?\d))(?=00(?:[~()]{0,3}\d){10}|00[\d~()]+/\d{5})"
+          r"(?!00[17]|\d{4}[~]\d{4}[~]\d{4}(?!\d))00@[~](?:\(0\)[~]?)?(?:[1-9](?:[~]\d\d){4}"
+          r"|(?:[1-9][~](?:\d{7,8}|\d{3}(?:[~]\d{2,4}){1,3})|\(?[1-9]\d{1,4}\)?(?:/\d{5,8}(?:[~]\d{2,4}){0,2}|[~]\d{3,8}(?:[~]\d{2,8}){0,3}"
+          r"|(?:[~]\d\d){3,4}(?![~](?:[a-fA-F]{2}[~][0-9a-fA-F]{2}|\d[a-fA-F]|[a-fA-F]\d)\b)))(?![~]\d\d))(?:-\d{1,4})?(?!\w|[:.,-]\d)"),
+]
+PATTERNS += [("Phone", rx) for rx in MORE_PHONES]
 # An IBAN: a country, its check digits, and exactly as many characters as that country uses.
 IBAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}")
 # One that says so, or is written in fours, counts as it is: "IBAN DE12...", "MA64 0115 1900 0001 2050 0053 4921", and
