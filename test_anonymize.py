@@ -1221,6 +1221,105 @@ class Kit(Folder):
         self.assertNotIn("hunter22", out)
         self.assertNotIn("Zx81kLmq7", out)
 
+    def test_a_password_key_or_code_said_in_words_is_removed_by_the_rules_alone(self):
+        said = {"my secret key is Zebra42": "Zebra42", "password was set to Bluebird7": "Bluebird7", "api key is: Kq81zzP": "Kq81zzP",
+                "the new password is now Bluebird8": "Bluebird8", "password has been changed to Bluebird9": "Bluebird9",
+                "password reset to Bluebird6": "Bluebird6", "the token is ghx8Kq81zzP2abc": "ghx8Kq81zzP2abc",
+                "the access key was Kq81zzP2": "Kq81zzP2", "client secret is Zebra42xx": "Zebra42xx", "pw is Bluebird5": "Bluebird5",
+                "your 2FA code is 482913": "482913", "Your SMS code is 482914": "482914", "Your confirmation code: 482915": "482915",
+                "2FA: 482916": "482916", "MFA code 482917": "482917", "your login code is 482918": "482918",
+                "backup codes: 1234-5678": "1234-5678", "TOTP 482919": "482919", "sign-in code 4821": "4821",
+                "password: Summer2024*": "Summer2024*", "password: **Bold9Colon1**: use this for staging": "Bold9Colon1",
+                "| password: **Bold9Bar2**|staging |": "**Bold9Bar2**|staging", "password: ***Bold9Triple3***": "Bold9Triple3",
+                "password: **abc123**def9": "**abc123**def9", "password: *abc124*-def": "*abc124*-def",
+                "api_key: *sk_12345*/abc": "*sk_12345*/abc", "password: **reset**-1234": "**reset**-1234",
+                "password: *correct*-Horse9": "*correct*-Horse9", "password: (**`Bold9Paren4`**)": "Bold9Paren4",
+                "password: [**`Bold9Brack5`**]": "Bold9Brack5", "password: ***`Bold9Tick6`***": "Bold9Tick6", "password: (*`Ital9Paren7`*)": "Ital9Paren7",
+                "api_key: **sk123457**/v2": "**sk123457**/v2", "password: *Tr0ub4dor": "*Tr0ub4dor", "api_key=sk*abc123*": "sk*abc123*",
+                "api_key: **`Pass1`**: staging": "Pass1", "| password: **`Pass2`**|staging |": "Pass2",
+                "api_key: **``BoldTick53``**: staging": "BoldTick53", "password: **`BoldTick54`.**: staging": "BoldTick54",
+                "password: **`Hunter22`**\u2014don't share it": "Hunter22", "api_key: **`Kq81zzP9`:**": "Kq81zzP9",
+                "token: **`abc123def456`**(expires soon)": "abc123def456", "Your 2FA code is *482931*": "482931",
+                "Your 2FA code is (482932)": "482932", "Your 2FA code is ***482933***": "482933",
+                "password: `Unclosed71 is it": "Unclosed71", "api_key=`sk8live72": "sk8live72",
+                "password: **`Hunter81` (staging)**": "Hunter81", "api_key: *`Kq81zzP82` for staging*": "Kq81zzP82",
+                "password: *abc183*|def484": "*abc183*|def484", "password: **abc185**|def486": "**abc185**|def486",
+                "password: (**Paren91**) for staging": "Paren91", "password: [*Brack94*] for staging": "Brack94",
+                "password: *correct*|Horse99": "*correct*|Horse99", "password: **reset**|Secret99": "**reset**|Secret99",
+                "(my secret key is Zebra41)": "Zebra41", "your 2FA code is `482920`": "482920", "backup code: 12345678": "12345678",
+                "password: Correct*Horse99": "Correct*Horse99", "password: **`UniquePass99`**": "UniquePass99",
+                "api_key: ``DoubleTick77``": "DoubleTick77",
+                "password: `Summer2025!`": "Summer2025!", "The password is `Hunter23.`": "Hunter23.", "token: `abc123def456 and": "abc123def456",
+                "your 2FA code is: 482921": "482921", "your SMS code is **482922**": "482922",
+                "Try `connect(password=ConnectPass99)` now": "ConnectPass99", 'password: "`QuotedTick66`"': "QuotedTick66",
+                "password: ```Hunter27x```": "Hunter27x", "password: `admin`": "admin", "token: `abcd1`": "abcd1", "the password is `pw12`": "pw12",
+                "password: **`BoldTick51`.**": "BoldTick51", "password: **(`BoldTick52`)**": "BoldTick52",
+                "api_key: **`BoldTick53`**: staging": "BoldTick53", "| password: **`BoldTick54`**|": "BoldTick54",
+                'password="**`BoldTick55`**"': "BoldTick55", "**password: `Secret1234)`**": "Secret1234)",
+                "password: `Pass128)`: use this": "Pass128)", "password: Velvet81**": "Velvet81**", "password: correct*": "correct*", "password: *hidden": "*hidden",
+                "the token is Ab12/Cd34/eF56gh78": "Ab12/Cd34/eF56gh78", 'token="Bearer abc12399"': "abc12399",
+                "`DB_PASSWORD=Pa55word!`": "Pa55word!", "password: **``DoubleTick78``**": "DoubleTick78",
+                "backup code: 2048-9123": "2048-9123", "**2FA code:** 482923": "482923", "**SMS code**: 482924": "482924", "password: `Pass127)`": "Pass127)", "password: (`Unique97`)": "Unique97",
+                "your 2FA code is now 482925": "482925", "api key set to: Kq81zzQ": "Kq81zzQ",
+                "Your verification code is: 482926": "482926"}
+        kept = ("the token is valid for 3600 seconds", "the access token is short-lived", "max token is 128000",
+                "the reset code 200 was sent", "auth code 401 Unauthorized", "the secret is v2.1.0 compatible",
+                "password is 8 characters", "token was set to 2048 by default", "your SMS code is on its way",
+                "source 2fa0503c-2d77", "2fa84780fb481c1f", "the filler token is `[a-z0-9'-]+`", "and (token is tlist.tokens[0] or x)",
+                "TOTP 5937_b", "the private key is 4096-bit RSA", "the refresh token is 30-day", "The API key is base64-encoded",
+                "the access token is HS256-signed", "the signing key is ed25519", "The secret key is AES-256 encrypted at rest",
+                "MFA 2025 rollout", "Enforce MFA 2025-01-01", "the private key is **4096-bit**.",
+                "Time to first token is 1200ms.", "Time to first token is 12.75ms.", "The private key is ~/.ssh/id_ed25519", "The auth token is OAuth2.",
+                "password: **required**", "backup code: 123456789", "fix: support 2FA #2345",
+                "1233→ # check auth code\n1236→ return True", "Subject: Enable 2FA\n2026-12-17", "the secret is **v2.1.0** compatible", "after the reset\ncode 4567 ran",
+                "commit 2fa4829", "the API key is 64chars long", "the refresh token was 2025-01-31",
+                "The private key is /Users/dana/.ssh/id_ed25519", "The token is https://oauth2.googleapis.com/token",
+                "Enforce MFA 2025-01-01 12:30", "The signing key is HMAC-SHA256", "The access token is OAuth2.0", "the private key is id_ed25519", 'inst_token = "".join(parts)',
+                "The private key is PKCS#8", "The access token is 2026-12-17T00:00:00Z", "The secret is v2-only",
+                "src/auth.py:42:# check if token is\nsrc/auth.py:43:def verify():", "The private key is .ssh/id_ed25519",
+                "The private key is id_ed25519.pub", "the signing key is secp256r1", "The secret key is BLAKE2b",
+                "the encryption key is ChaCha20-Poly1305", "the token is utf8mb4", "the token is cl100k_base",
+                "Enforce MFA 12-31-2025", "MFA 20250101", "the token was set to 3-5-8-13",
+                "backup code: 2345-6789-0123", "2FA 1000-user rollout", "TOTP 5937-b", "MFA: 1234 users enrolled",
+                "The private key is keys/id_ed25519", "The token is src/auth.py:42", "The private key is **keys/id_ed25519**", "The token is **src/auth/token_store.cc:88**", "cost per token is 1.5e-6", "MFA 10-20% of users", "handle auth code 401-403", "The private key is C:\\Users\\dana\\.ssh\\id_ed25519",
+                "if token is self.token2:", "Time to first token is 1200us.", "The API key is 3rd-party",
+                "The private key is `ssh-ed25519`", "The signing key is `ECDSA-P256`", "The signing key is `P-256`",
+                "The signing key is `SHA3-256`", "The encryption key is `HKDF-SHA256`", "The encryption key is `PBKDF2-HMAC-SHA256`",
+                "The private key is `X.509`", "The access token is `OAUTH2_ACCESS_TOKEN`", "The API key is `S3_ACCESS_KEY`",
+                "The secret is `AUTH0_CLIENT_SECRET`", "The color token is `slate-900`", "The border token was changed to `zinc-800`",
+                "The background token is `gray-100`", "MFA: 1234 enabled", "2FA: 1234 active", "MFA: 1234 total", "2FA: 1234 enrolled",
+                "the token is node18", "the token is py3.11", "the token is t2.small", "the token is --color-gray-900",
+                "The encryption key is XChaCha20-Poly1305", "The token is UTF-16LE", "The auth token is SAML2.0",
+                "The private key is id_ed25519_sk", "The token is uint64", "The token is float32", "reset code 3600 seconds", "if token is prev_tok1:", "assert token is self.token2", "the token is gpt-4o",
+                "the token is llama3", "MFA 1500 customers enrolled", "MFA 2025-2026 roadmap", "MFA 12-2025 release",
+                "the auth code was 1500+ lines", "2FA: 4829 / 5000 completed", "the token is claude-3", "MFA 1-15-2025", "The token is auth.py:42", "The token is src/auth/token_store.cc:88", "the signing key was changed to\nRelease42 notes below", "The token is 2026-12-17T10:30:00.123+02:00", "the auth code is 1200 lines long", "the reset code is 4096 tokens", "password: `****`", "password: `None`", "token: `bytes`",
+                "password: **required**:", "the token is 1.25rem", "the token is 512MiB", "the session token is 30d12h",
+                "The token is TLSv1.3", "Fix auth token\nUpdated to Node20", "the session token is UUIDv4", "the token is TLS1.3",
+                "the Secret is v1beta1", "Time to first token is 1200ns.", "the session token is 10m30s", "the token is #f3f4f6",
+                "The private key is src/OAuth2/key.pem", "The private key is server2.pem", "password: **`required`**", "password: **required**.")
+        record = {f"n{i}": t for i, t in enumerate([*said, *kept])}
+        record.update(b1="the `password: Tomato99` line", b2="accessToken: `Maple77x`", b3="password: **hunter22**.",
+                      b4="Authorization: Bearer `abc123def456ghi789jkl`", b5="password: **Summer2026!**", b6="**password: `Secret1234`**", b7="Authorization: Bearer ``abc123def456ghi789jkm``", b8="**password: `Hunter24!`**", b9='password: **"Hunter25x"**',
+                      b10="Authorization: Bearer `abc123def458!`")
+        x = json.loads(self.clean_with(record, {"hide": {}}))
+        for i, (t, secret) in enumerate(said.items()):
+            self.assertEqual(x[f"n{i}"], t.replace(secret, "[removed]"), t)
+            bare = anonymize.without_stand_ins(x[f"n{i}"], "\0")  # the last check reads it so, and finds nothing left
+            self.assertEqual([v for v in anonymize.check_views(bare) if anonymize.found_in(v, decode=False, only_secrets=True)],
+                             [], t)
+        for i, t in enumerate(kept, len(said)):
+            self.assertEqual(x[f"n{i}"], t)
+            self.assertEqual([v for v in anonymize.check_views(t) if anonymize.found_in(v, decode=False, only_secrets=True)],
+                             [], t)  # nor does the last check flag it, in any view it reads
+        self.assertEqual([x["b1"], x["b2"], x["b3"]],  # the marks around a value stay
+                         ["the `password: [removed]` line", "accessToken: `[removed]`", "password: **[removed]**."])
+        self.assertEqual(x["b4"], "Authorization: Bearer `[removed]`")
+        self.assertEqual(x["b5"], "password: **[removed]**")
+        self.assertEqual([x["b6"], x["b7"], x["b8"], x["b9"]], ["**password: `[removed]`**", "Authorization: Bearer ``[removed]``",
+                                                              "**password: `[removed]`**", 'password: **"[removed]"**'])
+        self.assertEqual(x["b10"], "Authorization: Bearer `[removed]`")
+        self.assertEqual(anonymize.found_in(x["b3"], only_secrets=True), [])  # and a second look finds nothing there
+
     def test_a_meaningless_middle_name_does_not_stop_the_full_name(self):
         out = self.conversations([{"s": "1", "first": "Dana", "middle": "N/A", "last": "Levi"},
                                   {"s": "2", "note": "Dana Levi called again"}],
@@ -4647,6 +4746,20 @@ class Kit(Folder):
         self.setup_one({"session": "s1", "last_name": "na"}, also_hide={"na": "Person"})
         self.run_raw("clean", "--skip-reading")
         self.assertNotIn('"na"', self.out())
+
+    def test_long_runs_of_dashes_and_spaces_beside_a_key_word_are_quick(self):
+        import time
+        for text in ("key " + "a-" * 30_000, "key " + "0044-1-" * 10_000, "key " + "-" * 70_000, "pin" + " " * 24_000 + "x",
+                     "2fa" + " " * 30_000, "my api key is" + " " * 30_000 + "x", "password: abcdef" + "*" * 40_000, "password is a1" + "*" * 40_000 + "x",
+                     "[" + ",".join(['"47f097bd9418f192118a5898adb600f492527cd9"'] * 4000) + "]",
+                     "2fa is" + " " * 30_000 + "x", "[" + ",".join(['"2026-12-17T00:00:00+00:00"'] * 8000) + "]",
+                     "[" + ",".join(['"47f097bd9418f192118a5898adb600f492527c+9"'] * 4000) + "]", "+-" * 20_000, ":".join(["47f097bd9418f192118a5898adb600f492527c+9"] * 4000), "password is **a1bcdef" + "." * 40_000 + " ", "password: *abcdef" + "!" * 40_000 + " ", "token is **a1/a" + "." * 40_000 + "A",
+                     "token is **2026-12-17T" + "." * 40_000 + "A",
+                     "pw*is*" * 10_000 + "a1[", "token is ***sha256" + "-a" * 20_000 + "-", "token is ***--a1" + "-a" * 20_000 + "_",
+                     "token is ***ssh-ed25519-" + "." * 20_000 + "_"):
+            start = time.process_time()
+            anonymize.found_in(text)
+            self.assertLess(time.process_time() - start, 1, text[:12])  # 57 seconds for the first before 1.1.5
 
     def test_a_long_log_of_repeated_lines_is_quick(self):
         import time

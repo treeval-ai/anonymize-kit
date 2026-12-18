@@ -41,7 +41,7 @@ import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.1.4"
+VERSION = "1.1.5"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
@@ -69,7 +69,7 @@ PATTERNS = [
     ("Secret", re.compile(r"(?i)(?<=[?&]sig=)[^&\s\"'<>]{8,}|(?<=[?&]signature=)[^&\s\"'<>]{8,}"
                           r"|(?<=[?&]x-amz-signature=)[^&\s\"'<>]{8,}|(?<=[?&]x-goog-signature=)[^&\s\"'<>]{8,}"
                           r"|(?<=[?&]x-amz-security-token=)[^&\s\"'<>]{8,}")),
-    ("Secret", re.compile(r"(?<![\w/+=])(?!(?:[^/\s]*/){3})(?=[A-Za-z0-9/+]*[/+])(?=[A-Za-z0-9/+]*\d)(?=[A-Za-z0-9/+]*[a-z])"
+    ("Secret", re.compile(r"(?<![\w/+=])(?=[A-Za-z0-9/+]{40}(?![\w/+=]))(?=[A-Za-z0-9/+]*[/+])(?!(?:[^/\s\"',;]{0,40}/){3})(?=[A-Za-z0-9/+]*\d)(?=[A-Za-z0-9/+]*[a-z])"
                           r"(?=[A-Za-z0-9/+]*[A-Z])[A-Za-z0-9/+]{40}(?![\w/+=])")),  # an AWS secret key, written anywhere
     ("Secret", re.compile(r"(?<=[Bb][Aa][Ss][Ii][Cc] )(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![\w+/=])")),  # user:password
     ("Secret", re.compile(r"(?<=[Tt]oken )(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{20,}(?!\w)")),  # "Authorization: Token 9f8e..."
@@ -1464,9 +1464,11 @@ NOT_SECRET = ("please required reset invalid incorrect correct expired changed u
               "temporary generated provided entered stored sent case-sensitive case-insensitive alphanumeric encrypted "
               "hashed").split()
 # A password, key or token written next to its name, as people and logs do: "password: hunter22", "api_key=...".
-_VALUE = (r"[\"']?(?:(?:bearer|basic|token)\s+)?((?!(?:%s)(?=[\s\"',;&}<>]|[.!?]?(?:\s|$))|\[removed\])"  # the word alone,
-          r"%s[^\s\"',;&}<>]{5,}?[^\s\"',;&}<>.!?)\]])"  # not a value that starts with it ("Correct-Horse-Battery"),
-          r"(?=[.!?)\]]*(?:[\s\"',;&}<>]|$))")  # and never the full stop or bracket after it ("hunter22.")
+_VALUE = (r"(?:[\"']?(?:bearer|basic|token)\s+)?(?:[\"'(\[]?(?P<b2>\*\*\*?)|[\"'(\[]?(?P<b1>\*)|[\"'(\[]?\*{1,3}(?=`))?(?:[\"'(\[]?(?P<bt>`{1,3})|[\"'(\[]?`{1,3}|[\"'])?(?P<v>(?!(?P<ns>\**)(?:%s)(?P=ns)`{0,3}(?(b2)(?P=b2)|(?(b1)\*))(?=[\s\"'`,;&}<>]|[.!?]?(?:\s|$)|(?<=[`*])(?:[:/\u2014|-](?=\s|$)|(?<=`)\*))|[^\s\"'`,;&}<>]{0,100}?(?:\[removed\]|\x00))"  # the word alone,
+          r"%s(?(bt)(?!\*+`)[^\s\"'`,;&}<>]{3,}?|[^\s\"'`,;&}<>]{5,}?)(?(bt)[^\s\"'`,;&}<>]|(?(b2)[^\s\"'`,;&}<>]|(?(b1)[^\s\"'`,;&}<>]|(?:[^\s\"'`,;&}<>.!?)\]]|[.!?](?=`))))))"
+          r"(?(bt)|(?(b2)|(?(b1)|(?![.!?]+`))))(?=(?(bt)(?P=bt)[.!?:)\]]{0,3}|[\"'`]?)(?(b2)(?P=b2)|(?(b1)\*))(?(bt)|[.!?)\]]*(?:[\s\"'`,;&}<>]|$|(?(b2)(?<=\*)|(?(b1)(?<=\*)|(?!)))[:/\u2014|-](?=\s|$))))")  # not a value that starts with
+# it ("Correct-Horse-Battery"), and never the full stop or bracket after it ("hunter22."), unless a mark closes it right
+# after ("`Summer2024!`"); a closing * is a mark only when an opening one was taken ("**hunter22**", "Summer2024*" whole)
 KEYWORDS = [
     # a cookie header, to the end of its line: a name or value in it can hold spaces ("theme=dark ; sid=SECRET123abc")
     re.compile(r"(?i)cookie:[ \t]*([^\r\n]{4,})"),
@@ -1480,10 +1482,10 @@ KEYWORDS = [
                + _VALUE % ("|".join(NOT_SECRET), "")),
     # a token, key or cookie: only a value that looks like one (a digit or a sign in it, or 16 characters)
     re.compile(r"(?i)(?<![a-z0-9])(?:secret|client[_-]?secret|api[_-]?key|access[_-]?key|private[_-]?key|"
-               r"(?:[a-z0-9]+[_-])*(?:auth|subscription|signing|master|functions?|license|encryption|webhook|app|"
+               r"(?<![a-z0-9][_-])(?:[a-z0-9]+[_-])*(?:auth|subscription|signing|master|functions?|license|encryption|webhook|app|"
                r"client|account|storage|service|admin|shared|sas|secret|private|api|access|host|function)[_-]?key|"
                r"(?:auth|access|refresh|id|api|bearer|session|csrf)[_-]?token|token|cookie|authorization)[\"']?\s*[:=]\s*"
-               + _VALUE % ("|".join(NOT_SECRET), r"(?=[^\s\"',;&}<>]{16}|[^\s\"',;&}<>]*[0-9_+/=.-])")),
+               + _VALUE % ("|".join(NOT_SECRET), r"(?=[^\s\"'`,;&}<>]{16}|[^\s\"'`,;&}<>]*[0-9_+/=.-])")),
     # a command line: "--password=hunter22x", "--token abc123", "curl -u admin:hunter22x", "mysql -u root -phunter22x"
     re.compile(r"(?i)(?:^|[\s\"'])--?(?:password|passwd|pass|pwd|token|api[-_]?key|secret|auth[-_]?token)(?:=|\s+)"
                r"[\"']?([^\s\"'-][^\s\"']{3,})"),
@@ -1493,7 +1495,29 @@ KEYWORDS = [
     re.compile(r"(?i)(?<![a-z0-9])(?:pass|pw)[\"']?\s*[:=]\s*" + _VALUE % ("|".join(NOT_SECRET), "")),
     # a PIN, card code or one-time code written by its label: "cvv: 382", "PIN is 4821", "otp 662190", "passcode 7392"
     re.compile(r"(?i)(?<![a-z0-9])(?:pin|your\s+code|cvv2?|cvc2?|cid|otp|passcode|pass\s?code|security\s+code|one[- ]time\s+(?:pass)?code|"
-               r"verification\s+code)(?:\s+(?:code|number|no\.?))?[\"']?\s*(?:[:=#]|\bis\b|\bwas\b)?\s*[\"']?(\d(?:[ -]?\d){2,7})(?![\d.,]\d)"),
+               r"verification\s+code)(?:\s+(?:code|number|no\.?))?[\"']?\s*(?:(?:[:=#]|\bis\b|\bwas\b)\s*)?[\"']?"
+               r"(\d(?:[ -]?\d){2,7})(?![\d.,]\d)"),
+    # a sign-in or confirmation code, four digits or more: "your 2FA code is 482913", "SMS code: 4821"
+    re.compile(r"(?i)(?<![a-z0-9])(?:(?:2fa|mfa|totp)(?![a-z0-9])(?:[ \t]+codes?)?|(?:sms|text|login|log[- ]?in|sign[- ]?in|"
+               r"auth(?:entication)?|confirmation|verification|recovery|backup|reset|two[- ]factor|2[- ]step)[ \t]+codes?)[\"'`*]{0,3}"
+               r"[ \t]*(?:(?:[:=]|\b(?:is|was)\b(?:[ \t]+now\b)?(?:[ \t]*:)?)[\"'`*]{0,3}[ \t]*)?(?:\*{1,3}|\()?[\"'`]?"
+               r"(?!(?:19|20)\d\d(?!\d)(?![ -](?!(?:19|20)\d\d(?!\d))\d{4}(?!\d))|[01]?\d-(?:19|20)\d\d(?!\d)|\d\d?-\d\d?-(?:19|20)\d\d|(?:19|20)\d\d[01]\d[0-3]\d(?!\d)|(?:(?<=auth[ \t]code[ \t])|(?<=auth[ \t]codes[ \t]))[1-5]\d\d-[1-5]\d\d(?!\d))(\d(?:[ -]?\d){3,7})"
+               r"(?!\d|[.,]\d|[a-z_]|-\w|\+|%|[ \t]*/[ \t]*\d|[ \t]+(?:users?|accounts?|people|employees|members|seats|enrollments?|seconds?|secs?|ms|minutes?|mins?|hours?|days?|files?|items?|records?|rows?|requests?|times|bytes?|lines?|loc|tokens?|chars?|characters?|kb|mb|gb|customers?|attempts?|failures?|logins?|tenants?|orgs?|sent|enabled|disabled|active|inactive|total|enrolled|pending|failed|completed|registered|configured|remaining|left)\b)"),
+    # a password or key said with a verb the patterns above do not read, with a digit in it: "my secret key is
+    # Zebra42", "the password was set to Bluebird7", "api key is: Kq81zzP"
+    re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|pwd|pw|secret(?:[_ -]?key)?|"
+               r"(?:api|access|private|auth|signing|encryption|master|license)[_ -]?key|"
+               r"(?:api|access|auth|refresh|bearer|session)[_ -]?token|token)[\"'`*]{0,3}[ \t]+"
+               r"(?:\b(?:is|was|has[ \t]+been)\b(?:[ \t]+now\b)?(?:[ \t]+(?:set|changed|reset|updated)[ \t]+to\b)?(?:[ \t]*:)?|"
+               r"\b(?:set|changed|reset|updated)[ \t]+to\b(?:[ \t]*:)?)[ \t]*"
+               + _VALUE % ("|".join(NOT_SECRET), r"(?=[^\s\"'`,;&}<>]*\d)(?=[^\s\"'`,;&}<>]*[a-z])(?!\**v?\d+(?:\.\d+)+\b)(?![^\s\"'`,;&}<>]*[\[({$])(?![^\s\"'`,;&}<>]*:(?:\s|$))"
+               r"(?!\**(?:(?:~|\.\.?)/|/[\w.@-]+/|[a-z][a-z0-9+.-]*://|[a-z]:\\|\.?\\|#[0-9a-f]{3,8}(?![0-9a-z])|"
+               r"[\w.-]+(?:/[\w.-]+)*\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|env|txt|cfg|conf|ini|py|tsx?|jsx?|go|rs|rb|java|sh)(?::\d+)?(?![\w.])|"
+               r"(?-i:[a-z0-9_.-]*[a-z0-9_-](?:/[a-z0-9_.-]*[a-z0-9_-])+)(?::\d+)?(?=\**[.!?)\]]*(?:[\s\"'`,;&}<>]|$))|(?:self|this|cls|env|config|os|process)\.))"  # not a path or a link,
+               r"(?!\**(?:\d+(?:\.\d+)?e[+-]?\d+|\d{4}-\d\d-\d\d(?:t\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:z|[+-]\d\d:?\d\d)?)?|[a-z]{1,2}\d+k_base|v\d+(?:alpha|beta)\d*|\d+[dhms](?:\d+[dhms])+|v?\d+(?:\.\d+)?(?:ms|us|ns|µs|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|k|kb|mb|gb|[kmgt]ib|b|bits?|r?em|st|nd|rd|th|"
+               r"bytes?|chars?|px)?|p-(?:192|224|256|384|521)|x\.509|(?-i:(?=[A-Z0-9_]*_)(?=[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS|PWD|AUTH))[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)|(?:slate|gray|grey|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}|(?:node|py|python|jdk|java|ruby|php|ubuntu|debian|alpine|dotnet|net|cuda|es)-?\d+(?:\.\d+)*|[a-z]{1,2}\d+k(?:_base)?|[a-z]\d[a-z]?\.(?:nano|micro|small|medium|\d*x?large|metal)|(?:hmac-)?(?:base|utf|sha|md|aes|rsa|dsa|ecdsa|hs|rs|es|ps|ed|x|curve|secp|crc|blake|argon|pbkdf|des|rc|"
+               r"x?chacha|oauth|saml|pkcs|u?int|float|id_ed|gpt-?|llama|gemini|mistral|qwen|phi|claude-?|uuidv?|tlsv?)[-#]?\d+(?:\.\d+)?(?:[kr]\d|url|id|mb4|_sk|[a-z]{1,2})?(?:-[a-z]+\d+)?)(?:-[a-z]+)*(?=\**[.!?)\]]*(?:[\s\"'`,;&}<>]|$)))"
+               r"(?!\**(?:ssh-(?:ed25519|rsa|dss)(?:-[a-z0-9@.]*[a-z0-9@])*|(?:ecdsa|ecdh|hkdf|hmac|pbkdf2?|sha\d*|aes|nist)-[a-z0-9]+(?:-[a-z0-9]+)*|--[a-z0-9-]+)(?=\**[.!?)\]]*(?:[\s\"'`,;&}<>]|$)))")),  # nor a date, size, time, version or method
     # a password in prose with a sign the patterns above stop at ("Rose&Jack1985", "N0rth;Star!77", "Fido<3Max"):
     # it runs to a space or quote, without the full stop or comma after it. Not after ? or &: a link's query string
     # ends its values at &, as the first pattern reads them.
@@ -1972,12 +1996,12 @@ def short_decoded(v, every=False):
             text = text or readable(unpack(data))  # compressed, then written in hex
             if text:
                 return text
-        if 4 <= len(w) <= 24 and short_base64(w) and (ENCODED_PIECE.search(w) or re.fullmatch(r"[\w .@:-]+", short_base64(w))):
+        if (6 <= len(w) or "=" in w) and len(w) <= 24 and short_base64(w) and (ENCODED_PIECE.search(w) or re.fullmatch(r"[\w .@:-]+", short_base64(w))):
             return short_base64(w)  # a word with no sign of base64 counts only as clean text: "ajcwajcx" is "j70j71",
-            # but "Miller" is "2)ez", noise
+            # but "Miller" is "2)ez", noise; four letters with no "=" stay as they are ("SHA3" is not "Hp7")
         for k in re.finditer(r"/", w) if "/" in w else ():  # after a slash ("io/VHIwdWI/OQ==" holds "VHIwdWI/OQ==")
             rest = w[k.end():]
-            if 4 <= len(rest) <= 24 and short_base64(rest):
+            if (6 <= len(rest) or "=" in rest) and len(rest) <= 24 and short_base64(rest):
                 return w[:k.end()] + short_base64(rest)
         if re.search(r"[/_-]", w):  # not one piece: each part between the signs ("x.io/RGFuYQ")
             return re.sub(r"[A-Za-z0-9+]{4,}={0,2}", one, w)
@@ -2286,7 +2310,7 @@ class Matcher:
         return out
 
 
-KEY_HINT = re.compile(r"(?i)aws|amazon|pass|pwd|pw|secret|key|token|cookie|authori|pin|cv[vc]|cid|otp|code|(?:^|\s)-(?:u|-user)\s")
+KEY_HINT = re.compile(r"(?i)aws|amazon|pass|pwd|pw|secret|key|token|cookie|authori|pin|cv[vc]|cid|otp|code|2fa|mfa|(?:^|\s)-(?:u|-user)\s")
 DIGIT = re.compile(r"\d")
 
 
@@ -2333,7 +2357,7 @@ def found_in(s, never=(), only_secrets=False, decode=True):
     for t, where in (views(s) if decode else [(s, None)]):
         hits = [(m.span(), "Secret") for rx in SECRETS for m in rx.finditer(t)]
         if KEY_HINT.search(t):
-            hits += [(m.span(1), "Secret") for rx in KEYWORDS for m in rx.finditer(t)]
+            hits += [(m.span("v" if "v" in rx.groupindex else 1), "Secret") for rx in KEYWORDS for m in rx.finditer(t)]
         hits += [(m.span(1), "Secret") for m in BASIC.finditer(t) if inner_passwords(m.group(1))]  # "BASIC dXNlcjpwYXNz"
         if not only_secrets and (DIGIT.search(t) or "@" in t):  # every other pattern needs a digit or an @
             hits += [(m.span(), kind) for kind, rx in PATTERNS if kind != "Secret" for m in rx.finditer(t)]
