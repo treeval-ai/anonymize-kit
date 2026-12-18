@@ -4756,10 +4756,18 @@ class Kit(Folder):
                      "[" + ",".join(['"47f097bd9418f192118a5898adb600f492527c+9"'] * 4000) + "]", "+-" * 20_000, ":".join(["47f097bd9418f192118a5898adb600f492527c+9"] * 4000), "password is **a1bcdef" + "." * 40_000 + " ", "password: *abcdef" + "!" * 40_000 + " ", "token is **a1/a" + "." * 40_000 + "A",
                      "token is **2026-12-17T" + "." * 40_000 + "A",
                      "pw*is*" * 10_000 + "a1[", "token is ***sha256" + "-a" * 20_000 + "-", "token is ***--a1" + "-a" * 20_000 + "_",
-                     "token is ***ssh-ed25519-" + "." * 20_000 + "_"):
+                     "token is ***ssh-ed25519-" + "." * 40_000 + "_"):
             start = time.process_time()
             anonymize.found_in(text)
-            self.assertLess(time.process_time() - start, 1, text[:12])  # 57 seconds for the first before 1.1.5
+            # 3 seconds, not 1: GitHub's slower Mac took 1.3 s on the timestamp list, which is linear (23 s before 1.1.5)
+            self.assertLess(time.process_time() - start, 3, text[:12])  # 57 seconds for the first before 1.1.5
+
+        def took(n):  # a fixed limit cannot tell slow machines from slow code, so this one compares two lengths
+            start = time.process_time()
+            anonymize.found_in(":".join(["47f097bd9418f192118a5898adb600f492527c+9"] * n))
+            return time.process_time() - start
+        small, large = took(1500), took(6000)
+        self.assertLess(large, 6 * small + 0.3)  # four times the text takes about four times as long, not sixteen
 
     def test_a_long_log_of_repeated_lines_is_quick(self):
         import time
