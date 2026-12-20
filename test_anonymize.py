@@ -992,6 +992,18 @@ class Kit(Folder):
         for leak in ("alice", "4111111111111111", "123-45-6789"):
             self.assertNotIn(leak, out)
 
+    def test_a_card_that_ends_a_sentence_is_swapped(self):
+        out = self.clean_with({"m": [{"role": "user", "content": "My card is 4120 6636 6214 9055."},
+                                     {"role": "user", "content": "Charge 4047211620668194.\nThanks"},
+                                     {"role": "user", "content": "it is 5500 0000 0000 0004... I think"}]}, {"hide": {}})
+        for leak in ("9055", "4047211620668194", "0004"):
+            self.assertNotIn(leak, out)
+        self.assertIn("I think", out)
+
+    def test_a_card_shaped_number_before_a_decimal_or_a_name_stays(self):
+        for text in ("4111111111111111.5", "4111111111111111.json", "4111 1111 1111 1111.x", "4111111111111111-a"):
+            self.assertEqual([h for h in anonymize.found_in(text) if h[2] == "Account"], [], text)
+
     def test_negative_numbers_are_handled_like_the_check_expects(self):
         out = self.clean_with({"account_id": 1234567, "delta": -1234567, "pin": "4321", "offset": -4321},
                               {"hide": {".account_id": "Account", ".pin": "Secret"}})

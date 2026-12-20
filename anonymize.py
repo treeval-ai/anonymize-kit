@@ -41,7 +41,7 @@ import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.1.5"
+VERSION = "1.1.6"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
@@ -149,7 +149,8 @@ PK24 PL28 PS29 PT25 QA29 RO24 RS22 RU33 SA24 SC31 SD18 SE24 SI19 SK24 SM27 SO23 
 XK20 YE30 AO25 BF28 BJ28 CF27 CG27 CI28 CM27 CV25 DZ26 GA27 GQ27 GW25 IR26 KM27 MA28 MG27 ML28 MZ25 NE28 SN28 TD27
 TG28""".split()}
 EMAIL = next(rx for kind, rx in PATTERNS if kind == "Email")
-CARD = re.compile(r"(?<![\w.-])(?:[2-6]\d{3}(?:[ -]?\d{4}){3}|3\d{3}[ -]?\d{6}[ -]?\d{5})(?![\w.-])")
+# a full stop may end the sentence after a card ("my card is 4111 1111 1111 1111."), but not start a decimal or a name
+CARD = re.compile(r"(?<![\w.-])(?:[2-6]\d{3}(?:[ -]?\d{4}){3}|3\d{3}[ -]?\d{6}[ -]?\d{5})(?![\w-]|\.[\w-])")
 # Names that are also everyday words are matched only as written.
 EVERYDAY = set("""will may mark grace rose hope chase grant art bill sue pat rich summer april june august dawn
 joy faith amber jack frank drew miles page reed lane young long white brown black green gray king price best day
