@@ -41,7 +41,7 @@ import unicodedata
 import urllib.parse
 import zlib
 
-VERSION = "1.1.6"
+VERSION = "1.1.7"
 PRIVATE, CLEANED = "private", "cleaned"
 TYPES = ["Person", "Email", "Phone", "Address", "Company", "Account", "User", "Id", "Date", "Secret"]
 REMOVED = "[removed]"
@@ -174,14 +174,18 @@ and list it without that note.
 
 List every remaining detail that could identify a person or a private organisation, or that is secret:
 names of people (also first names, nicknames, relatives and staff, in any case, or spelled out letter by letter), \
-usernames and social handles, emails (also written out in words), phone numbers, street addresses, government, \
-medical, bank, vehicle or other personal numbers, birth dates, passwords and keys, employers, schools, clinics, \
-clubs, client companies, internal project names and tickets.
+usernames and social handles, emails (also written out in words), phone numbers, street addresses, postcodes, \
+government, medical, bank, vehicle or other personal numbers, birth dates, passwords and keys, employers, schools, \
+clinics, clubs, client companies and internal project names.
 
-Do not list: stand-ins, order, item, product or tracking numbers, product names, well-known brands and payment \
-methods, prices, ordinary dates, cities, states, countries, or words that identify nobody.
+Do not list: stand-ins, order, item, product or tracking numbers, support ticket numbers that name no person, company \
+or project, product names, well-known brands and payment methods, prices, ordinary dates, cities, states, countries, \
+or words that identify nobody.
 
-Copy each detail exactly as it is written, and as short as possible (the name only, not the sentence).
+Copy each detail exactly as it is written, and as short as possible (the name only, not the sentence). In an address, \
+the street with its number and any flat or unit before or after it is one detail, and the postcode is another: list \
+both as Address, without the city ("12 Oak St, Apt 4" and "62701" from "12 Oak St, Apt 4, Springfield, IL 62701"). \
+If the street also appears without the flat, list it that way too.
 Reply with JSON only: {"items":[{"text":"...","type":"Person|Email|Phone|Address|Company|Account|User|Id|Date|Secret"}]}
 If nothing is left, reply {"items":[]}."""
 
@@ -199,14 +203,15 @@ List every detail that is still there and could identify a person or a private o
 names of people (also first names, nicknames, relatives and staff, in any case, or spelled out letter by letter), \
 usernames and social handles, emails (also written out in words), phone numbers, street addresses, government, \
 medical, bank, vehicle or other personal numbers, birth dates, passwords and keys, employers, schools, clinics, \
-clubs, client companies, internal project names and tickets. Also list any value of a field named like a password, \
+clubs, client companies and internal project names. Also list any value of a field named like a password, \
 key, token or other secret.
 
-Do not list: stand-ins, [removed], order, item, product or tracking numbers (such as W2378156 or #W2378156), IDs \
-that are random codes (session, trace, request, message or record IDs, UUIDs, hashes), product names, well-known \
-brands and payment methods, prices, ordinary dates, cities, states and countries on their own (such as Seattle, \
-Washington), descriptions of a place that name no street or person (such as "next to the church"), field names that \
-are ordinary words, or words that identify nobody.
+Do not list: stand-ins, [removed], order, item, product or tracking numbers (such as W2378156 or #W2378156), support \
+ticket numbers that name no person, company or project, IDs that are random codes (session, trace, request, message \
+or record IDs, UUIDs, hashes), product names, well-known brands and payment methods, prices, ordinary dates, cities, \
+states and countries on their own (such as Seattle, Washington), descriptions of a place that name no street or \
+person (such as "next to the church"), a flat or unit number or a postcode of up to four digits without its street \
+(such as "Apt 4"), field names that are ordinary words, or words that identify nobody.
 
 Copy each detail exactly as it is written, and as short as possible (the detail only, not the field or the line). \
 Give the field it is in, exactly as written before the colon.
@@ -2434,6 +2439,14 @@ def literal_rx(v):
     return re.compile(r"(?<![^\s\"'(\[{<>=:])%s(?![^\s\"')\]}<>.,;:!?])" % re.escape(v))
 
 
+def only_digits(v):
+    return not re.search(r"[^\W\d_]", v)
+
+
+# "Apt 4", "#404": a flat without its street identifies nobody, and the same words stand in "HTTP 404" and "Unit 6 of 9"
+FLAT = re.compile(r"(?i)(?:#|(?:apt|apartment|flat|unit|suite|ste|floor|fl|room|rm|level|lot|no|nr)\b\.?\s*#?)\s*\d{1,4}\s?[a-z]?")
+
+
 def wide(v, kind):
     """Swap v in every conversation, or only in the one where it was found? A full name, an email or a long number
     means the same person anywhere; a first name, a date or a short number may not."""
@@ -2441,8 +2454,8 @@ def wide(v, kind):
     if len(v) < 4 or low in EVERYDAY or low in MEANINGLESS or low in MESSAGE_TYPES or kind == "Date" \
             or (kind == "Secret" and v.isalpha() and len(v) <= 10):
         return False
-    if v.isdigit():
-        return len(v) >= 7
+    if v.isdigit() or (kind == "Address" and only_digits(v)):  # a postcode such as "110 00" is also written as a price
+        return sum(c.isdigit() for c in v) >= 7
     return not (kind == "Person" and len(v.split()) == 1)
 
 
@@ -3665,6 +3678,9 @@ def add_found(groups, texts, rules, stand):
                     if as_kind not in ("Secret", "Person", "User") and item.get("type") in TYPES \
                             and norm(v) in rules.not_private:  # the person said it can stay ("Acme"). Called a person
                         continue  # or a username, or a type we don't know, it may be one here ("Kaplan", "ford")
+                    if as_kind == "Address" and (FLAT.fullmatch(v) or
+                                                 only_digits(v) and sum(c.isdigit() for c in v) < 5):
+                        continue  # a postcode such as "2026" is also a year, a price or a count
                     unmatched += ["(a password or key, not shown)" if as_kind == "Secret" else u
                                   for u in add_one(groups, texts, keys, rules, stand, cache, v, as_kind)]
     return unread, unmatched
@@ -3697,6 +3713,8 @@ def add_one(groups, texts, keys, rules, stand, cache, v, kind):
                     cache.clear()
                 cache[t] = words(t)
             for _, _, _, found in one.spans(cache[t]):
+                if kind == "Address" and only_digits(v) and found.split() != v.split():
+                    continue  # the postcode "110 00" is not the price "110.00"
                 groups[key].add(found, kind, rules, stand, confirmed=True, exact=True)
                 hit = True
         if hit:

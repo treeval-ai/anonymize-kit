@@ -117,7 +117,7 @@ Some things happen whatever the rules say:
 
 Nothing hides a **name** on its own: list every field that holds one. A field you list as `Person` is hidden even if its value is a word in `never_hide`, and that name is still swapped in text wherever it is written with a capital ("Hi, Grace here" changes, "a grace period" does not): `never_hide` keeps ordinary words, not people. Never add a person's name to it. Only a placeholder such as `null` or `n/a` stays in such a field; a real name spelled like one, such as the surname Null, goes in `also_hide`.
 
-Keep what Treeval needs to follow the work: the conversation itself, order and product numbers, prices, times, models, token counts, statuses, record IDs, cities and countries. When unsure, hide it, and say so.
+Keep what Treeval needs to follow the work: the conversation itself, order and product numbers, support ticket numbers (unless they hold a name), prices, times, models, token counts, statuses, record IDs, cities and countries. When unsure, hide it, and say so.
 
 **Ask**, showing the plan like this, with real examples from their data in a few words each:
 
