@@ -992,6 +992,45 @@ class Kit(Folder):
         for leak in ("alice", "4111111111111111", "123-45-6789"):
             self.assertNotIn(leak, out)
 
+    def test_a_postcode_claude_finds_never_changes_a_price_or_a_year(self):
+        def chats(*texts, **more):
+            self.put("x.jsonl", "\n".join(json.dumps({"s": str(i), "messages": [{"role": "user", "content": t}], **more})
+                                          for i, t in enumerate(texts)))
+            self.run_raw("look", "export")
+            self.rules(conversation=[".s"], text=["*.content"], hide={})
+            self.run_raw("read", "--by-hand")
+            self.found(("Vodickova 12", "Address"), ("110 00", "Address"), ("5 Hall St", "Address"), ("2026", "Address"),
+                       ("78704", "Address"), ("LS6 2QX", "Address"))
+            p = self.run_raw("clean")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            return [json.loads(x) for x in self.out().splitlines()]
+
+        paid = "I was charged $110.00 twice on 5 March 2026, refund 110,00 please"
+        far = "filler " * 3000  # so the address and the price are read in different pieces
+        for gap in ([], [far]):
+            out = chats("Ship to Vodickova 12, 110 00 Prague", "I live at 5 Hall St, Bondi NSW 2026, not 78704 or LS6 2QX",
+                        *gap, paid, price="110.00", year=2026)
+            self.assertEqual(out[-1]["messages"][0]["content"], paid)
+            self.assertEqual({(r["price"], r["year"]) for r in out[1:]}, {("110.00", 2026)})
+            for leak in ("Vodickova", "110 00", "Hall St", "78704", "LS6"):
+                self.assertNotIn(leak, json.dumps(out))
+            self.assertIn("NSW 2026", out[1]["messages"][0]["content"])
+
+    def test_a_flat_without_its_street_is_not_swapped(self):
+        other = "HTTP 404 after 4 tries, see Unit 6 of the test plan"
+        self.put("x.jsonl", "\n".join(map(json.dumps, [
+            {"s": "1", "street": "12 Oak St", "messages": [{"role": "user", "content": "Ship to 12 Oak St #404, or Unit 6, 9 Elm Rd"}]},
+            {"s": "2", "messages": [{"role": "user", "content": other}]}])))
+        self.run_raw("look", "export")
+        self.rules(conversation=[".s"], text=["*.content"], hide={".street": "Address"})
+        self.run_raw("read", "--by-hand")
+        self.found(("Address_1 #404", "Address"), ("Unit 6", "Address"), ("Unit 6, 9 Elm Rd", "Address"))
+        p = self.run_raw("clean")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(other, self.out())
+        for leak in ("Oak St", "Elm Rd", "or Unit 6"):  # with its street, the flat goes
+            self.assertNotIn(leak, self.out())
+
     def test_a_card_that_ends_a_sentence_is_swapped(self):
         out = self.clean_with({"m": [{"role": "user", "content": "My card is 4120 6636 6214 9055."},
                                      {"role": "user", "content": "Charge 4047211620668194.\nThanks"},
